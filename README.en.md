@@ -1,6 +1,6 @@
 # OwlOffice Slide
 
-[简体中文](README.md) · English
+**[Live Demo](https://jenson-zhang-linghao.github.io/OwlOffice-slide-web/?lang=en)** · [简体中文](README.md) · English
 
 OwlOffice Slide is a browser-based presentation editor. Drop in a PPTX file, edit your slides, present them, and download a new PPTX. The browser handles parsing, rendering, and export locally without a backend.
 
