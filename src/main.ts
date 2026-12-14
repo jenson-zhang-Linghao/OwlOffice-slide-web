@@ -1,0 +1,1732 @@
+import { initializeLanguage, onLanguageChange, t } from './i18n';
+import './style.css';
+import './ribbon.css';
+import { downloadBlob, FileMenu } from './file-menu';
+import type { DraftInfo } from './drafts';
+import { createConnector, followConnections, relinkCopies, withKeys, type ConnectorType } from './connectors';
+import { createChart } from './chart-edit';
+import { bindSlideShow } from './slide-show';
+import { ReviewTools } from './review-tools';
+import type { EditablePresentation } from './edit-session';
+import { ChartTools } from './chart-tools';
+import { TableTools } from './table-tools';
+import { cellAt, createTable } from './table-edit';
+import { CropEditor } from './crop-editor';
+import { FormatTools } from './format-tools';
+import { flipFrames } from './object-format';
+import { canCrop, fillCrop, resetCrop, type Photo } from './picture-edit';
+import { drawIcons } from './icons';
+import { isCompoundFile } from './legacy/compound-file';
+import type { Frame, Point, Presentation, Shape, SlideObject } from './model';
+import { DesignTools } from './design-tools';
+import { applyLayout, centeredCrop, masterBackgroundScope, slideFromLayout, withBackground } from './slide-design';
+import type { ThemePreset } from './themes';
+import { readMasterSource, readPptxDocument, type SlideLayout } from './pptx';
+import { paintSlide } from './render';
+import { copySlideObject, createTextBox, editableObject, editObjectText, EditSession, emptyTextBody, objectText, stylesInRange, type SlideBackground, type EditableSlide } from './edit-session';
+import { HomeDrawingTools, bindRibbonPopover, compactShape, shapeNames, verticalArrow, type ShapePaint, type ShapePreset } from './home-drawing';
+import { TextPainter } from './text-painter';
+import { HomeTextTools, type TextFormatting } from './home-text';
+import { decodeImage } from './image';
+import { InlineTextEditor } from './inline-text';
+import { displaceObject, ObjectSelector } from './object-selection';
+import { ObjectContextMenu, type ObjectAction } from './object-menu';
+import { SelectionPane } from './selection-pane';
+import { objectWithFrame, selectionFrame } from './object-resize';
+import { rotationStep } from './object-rotation';
+import { SearchPane } from './search-pane';
+import { replaceMatches } from './slide-search';
+import { SlideRail } from './slide-rail';
+import { changeSection, deleteSlides, dropSlides, insertCopies, range, stepSlides, type SectionAction, type SlideChange } from './slide-batch';
+import { bindThumbnailOrder } from './thumbnail-order';
+import { alignFrames, canAlign, type Alignment } from './align';
+import { availableLayerMoves, canGroup, canUngroup, groupObjects, moveLayers, ungroupObjects, type LayerMove } from './arrange';
+
+function byId<T extends HTMLElement = HTMLElement>(id: string): T {
+  return document.getElementById(id) as T;
+}
+
+const file = byId<HTMLInputElement>('file');
+const pictureFile = byId<HTMLInputElement>('picture-file');
+const replacementFile = byId<HTMLInputElement>('replacement-file');
+const thumbnails = byId('thumbnails');
+const slideMenu = byId('slide-menu');
+const sectionForm = byId<HTMLFormElement>('section-form');
+const sectionInput = byId<HTMLInputElement>('section-name');
+const sectionMenu = byId('section-menu');
+const sectionButtons = sectionMenu.querySelectorAll<HTMLButtonElement>('[data-section-action]');
+type SlideAction = SectionAction | 'cut' | 'copy' | 'paste' | 'add' | 'duplicate' | 'delete' | 'up' | 'down' | 'hide' | 'present';
+const slideMenuButtons = Array.from(slideMenu.querySelectorAll<HTMLButtonElement>('button[data-slide-action]'));
+const viewport = byId('viewport');
+const stage = byId('stage');
+const canvas = byId<HTMLCanvasElement>('slide');
+const paper = byId('paper');
+const pane = byId('selection-pane');
+const arrangeToggle = byId<HTMLButtonElement>('arrange-toggle');
+const arrangeMenu = byId('arrange-menu');
+type ArrangeAction = LayerMove | 'group' | 'ungroup';
+const arrangeButtons = Array.from(arrangeMenu.querySelectorAll<HTMLButtonElement>('button[data-arrange]'));
+const alignmentToggle = byId<HTMLButtonElement>('alignment-toggle');
+const alignmentMenu = byId('alignment-menu');
+const alignmentButtons = alignmentMenu.querySelectorAll<HTMLButtonElement>('[data-alignment]');
+const referenceButtons = alignmentMenu.querySelectorAll<HTMLButtonElement>('[data-reference]');
+let alignToSlide = false;
+const previous = byId<HTMLButtonElement>('previous');
+const next = byId<HTMLButtonElement>('next');
+const zoom = byId<HTMLInputElement>('zoom');
+const minZoom = Number(zoom.min);
+const maxZoom = Number(zoom.max);
+const thumbButtons: HTMLButtonElement[] = [];
+const rail = new SlideRail(thumbnails, thumbButtons, selectPage, openSlideMenu);
+const clearThumbnailDrag = bindThumbnailOrder(thumbnails, thumbButtons, canEdit, (from, gap) => {
+  if (editor) applySlides(dropSlides(editor.document.slides, rail.targets(from), gap));
+});
+let deck: Presentation | undefined;
+let editor: EditSession | undefined;
+let masterMode: {
+  parent: EditSession;
+  page: number;
+  tab: HTMLButtonElement;
+  scope: ReturnType<typeof masterBackgroundScope>;
+} | undefined;
+let updatingDesign = false;
+let saving: EditSession | undefined;
+let loading = false;
+let page = 0;
+let scale: number | undefined;
+let displayPercent = 100;
+let loadVersion = 0;
+let dragDepth = 0;
+let frame = 0;
+let thumbnailObserver: IntersectionObserver | undefined;
+let slideMenuIndex: number | undefined;
+let objectPastePoint: Point | undefined;
+const objectMenu = new ObjectContextMenu(byId('object-menu'), runObjectAction);
+const selector = new ObjectSelector({
+  canvas, workspace: byId('stage-inner'), outlines: byId('object-selection'), marquee: byId('selection-marquee'),
+  handles: byId('selection-resize'),
+  lockRatio: byId<HTMLInputElement>('lock-ratio'),
+  guideX: byId('guide-x'), guideY: byId('guide-y'), snap: byId<HTMLInputElement>('snap-guides'),
+  rotationHandle: byId<HTMLButtonElement>('rotation-handle'), angleLabel: byId('rotation-angle'),
+}, {
+  slide: editableSlide, size: () => deck, changed: syncEditorControls, repaint: schedulePaint,
+  move: moveObjects, transform: transformObjects, edit: beginText,
+  connect: objects => {
+    const slide = editableSlide();
+    if (slide) replaceCurrentSlide({ ...slide, objects });
+  },
+});
+const selectionPane = new SelectionPane(pane, byId<HTMLUListElement>('selection-list'), byId('selection-empty'),
+  (index, extend) => selector.select(index, extend), openPaneObjectMenu);
+const inlineText = new InlineTextEditor(paper, canvas, byId<HTMLCanvasElement>('text-overlay'),
+  byId<HTMLTextAreaElement>('text-input'), {
+    size: () => deck, commit: commitText, repaint: schedulePaint, save: () => { void download(); }, history: changeHistory,
+    selectionChanged: () => {
+      tableTools.editing(inlineText.cellPosition);
+      syncHomeText();
+    }, clipboardError: showError,
+  });
+const chartTools = new ChartTools((chart, next) => {
+  const slide = editableSlide();
+  const index = selector.single;
+  if (!slide || index === undefined || slide.objects[index] !== chart) return;
+  const objects = slide.objects.slice();
+  objects[index] = next;
+  replaceCurrentSlide({ ...slide, objects });
+}, () => {
+  review.closeComments();
+  selectionPane.open = false;
+  selectionPane.sync(editableSlide(), selector.indices);
+  search.close();
+  byId('toggle-selection-pane').setAttribute('aria-expanded', 'false');
+});
+const tableTools = new TableTools({
+  selector, text: inlineText, size: () => deck, object: index => editableSlide()?.objects[index],
+  commit: (index, table) => {
+    const slide = editableSlide();
+    if (!slide) return;
+    const objects = slide.objects.slice();
+    objects[index] = table;
+    replaceCurrentSlide({ ...slide, objects });
+  },
+});
+const textPainter = new TextPainter(byId('format-painter'), canvas, byId('painter-hint'), run => formatSelectedText({ run }));
+const homeText = new HomeTextTools(byId('panel-home'), {
+  format: formatSelectedText, clipboard: (action) => {
+    if (inlineText.active) void inlineText.clipboard(action);
+    else if (editingSlides()) changeSlides(action);
+    else objectClipboard(action);
+  },
+  refocus: () => inlineText.refocus(),
+});
+const search = new SearchPane(index => selectPage(index, true), schedulePaint, (hits, value) => {
+  if (!editor || !canEdit()) return 0;
+  const result = replaceMatches(editor.document.slides, hits, value);
+  if (result.count) {
+    editor.apply(page, result.slides);
+    refreshDocument(page);
+  }
+  return result.count;
+});
+const design = new DesignTools({ layout: chooseLayout, background: changeBackground, theme: preset => void updateDesign(preset) });
+let notesSession: EditablePresentation | undefined;
+const review = new ReviewTools({
+  prepare: () => {
+    inlineText.finish();
+    selectionPane.open = false;
+    selectionPane.sync(editableSlide(), selector.indices);
+    byId('toggle-selection-pane').setAttribute('aria-expanded', 'false');
+    search.close();
+    chartTools.close();
+  },
+  notes: (text, continuing) => {
+    if (!editor || !canEdit() || masterMode) return;
+    notesSession = editor.editNotes(page, text, continuing ? notesSession : undefined);
+    deck = notesSession;
+    syncEditorControls();
+  },
+  comments: comments => {
+    const slide = editableSlide();
+    if (slide && !masterMode) replaceCurrentSlide({ ...slide, comments });
+  },
+  navigate: index => selectPage(index, true),
+  save: () => { void download(); },
+});
+const files = new FileMenu({
+  deck: () => deck, page: () => page, error: showError, download,
+  prepare: () => {
+    inlineText.finish();
+    crop.finish(true);
+    selector.cancelGesture();
+  },
+  restore: draft => {
+    if (confirmReplace()) void load(draft.blob.arrayBuffer(), draft.info.name, draft.info);
+  },
+});
+const crop = new CropEditor(canvas, schedulePaint, commitPhoto);
+const formatTools = new FormatTools(selectedFrames, transformObjects, geometry => {
+  const index = selector.single;
+  if (index === undefined) return;
+  const photo = editableSlide()?.objects[index];
+  if (photo?.kind === 'picture' && (photo.geometry ?? 'rect') !== geometry) {
+    commitPhoto(index, photo, { ...photo, geometry, adjustments: undefined });
+    canvas.focus({ preventScroll: true });
+  }
+});
+const homeDrawing = new HomeDrawingTools({ insert: insertPresetShape, style: styleSelectedShapes });
+
+function clampZoom(value: number) {
+  return Math.max(minZoom, Math.min(maxZoom, value));
+}
+
+function schedulePaint() {
+  if (!frame) frame = requestAnimationFrame(paint);
+}
+
+function paint() {
+  frame = 0;
+  if (!deck) return;
+  const style = getComputedStyle(byId('stage-inner'));
+  const horizontal = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+  const vertical = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+  const fitScale = Math.min((viewport.clientWidth - horizontal) / deck.width, (viewport.clientHeight - vertical) / deck.height);
+  const actual = Math.max(0.01, scale ?? fitScale);
+  const width = Math.max(1, Math.round(deck.width * actual));
+  const height = Math.max(1, Math.round(deck.height * actual));
+  canvas.style.width = `${width}px`;
+  canvas.style.height = `${height}px`;
+  const slide = deck.slides[page];
+  const objects = crop.preview(inlineText.preview(selector.preview(slide.objects)), deck);
+  const match = search.match;
+  const hit = match?.page === page && !inlineText.active && document.fullscreenElement !== stage ? match : undefined;
+  paintSlide(canvas, deck, objects === slide.objects ? slide : { ...slide, objects }, width, height,
+    canEdit() ? { editing: inlineText.index, cropping: crop.index, match: hit } : hit ? { match: hit, readOnly: true } : undefined);
+  inlineText.paint();
+  tableTools.draw(selector.single !== undefined ? objects[selector.single] : undefined);
+  selector.draw();
+  displayPercent = Math.round(actual * 100);
+  byId('zoom-label').textContent = `${displayPercent}%`;
+  zoom.value = String(clampZoom(displayPercent));
+  zoom.style.setProperty('--progress', `${(Number(zoom.value) - minZoom) / (maxZoom - minZoom) * 100}%`);
+  zoom.setAttribute('aria-valuetext', `${displayPercent}%`);
+  byId('fit').setAttribute('aria-pressed', String(scale === undefined));
+  byId('zoom-reset').setAttribute('aria-pressed', String(scale === 1));
+  byId<HTMLButtonElement>('zoom-out').disabled = displayPercent <= minZoom;
+  byId<HTMLButtonElement>('zoom-in').disabled = displayPercent >= maxZoom;
+}
+
+function adjacentPage(from: number, step: -1 | 1) {
+  const slides = deck?.slides ?? [];
+  for (let index = from + step; index >= 0 && index < slides.length; index += step) {
+    if (document.fullscreenElement !== stage || !slides[index].hidden) return index;
+  }
+}
+
+const syncShow = bindSlideShow({ deck: () => deck, page: () => page, adjacent: adjacentPage,
+  go: index => selectPage(index, true), present });
+
+function syncPageControls() {
+  syncShow();
+  previous.disabled = adjacentPage(page, -1) === undefined;
+  next.disabled = adjacentPage(page, 1) === undefined;
+}
+
+function selectPage(index: number, scrollThumbnail = false, preserveSelection = false, selection?: number[]) {
+  if (!deck) return;
+  if (!preserveSelection) objectMenu.close();
+  if (slideMenu.matches(':popover-open') && index !== page) slideMenu.hidePopover();
+  if (!preserveSelection) inlineText.finish();
+  const old = page;
+  page = Math.max(0, Math.min(deck.slides.length - 1, index));
+  sectionForm.hidden = true;
+  if (!preserveSelection) selector.clear();
+  if (!preserveSelection || selection) rail.sync(page, selection);
+  thumbButtons[old]?.removeAttribute('aria-current');
+  const button = thumbButtons[page];
+  button?.setAttribute('aria-current', 'true');
+  if (scrollThumbnail) button?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  const slide = deck.slides[page];
+  byId('page-status').textContent = masterMode ? t('母版 · 公共图形与背景') : t("第 {0} 张，共 {1} 张", page + 1, deck.slides.length);
+  canvas.setAttribute('aria-label', slide.name);
+  const simplified = slide.objects.filter(o => o.kind === 'group' && o.diagramFallback).length;
+  const warnings = [
+    simplified && t("{0} 项 SmartArt 使用简化布局", simplified),
+    slide.approximated && t("{0} 个形状使用近似轮廓", slide.approximated),
+    slide.omitted && t("有 {0} 项内容未完整显示", slide.omitted),
+  ].filter(Boolean);
+  byId('omitted').hidden = !warnings.length;
+  byId('omitted').textContent = warnings.join(document.documentElement.lang === 'en' ? ' · ' : '，');
+  syncPageControls();
+  syncEditorControls();
+  schedulePaint();
+}
+
+function populateThumbnails(doc: Presentation) {
+  if (slideMenu.matches(':popover-open')) slideMenu.hidePopover();
+  clearThumbnailDrag();
+  thumbnailObserver?.disconnect();
+  thumbnailObserver = new IntersectionObserver((entries, observer) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      const preview = entry.target as HTMLCanvasElement;
+      const index = Number(preview.dataset.index);
+      paintSlide(preview, doc, deck?.slides[index] ?? doc.slides[index], preview.clientWidth, preview.clientHeight);
+      observer.unobserve(preview);
+    }
+  }, { root: thumbnails, rootMargin: '80px' });
+  thumbnails.replaceChildren();
+  thumbButtons.length = 0;
+  doc.slides.forEach((slide, index) => {
+    const button = document.createElement('button');
+    button.className = 'thumbnail';
+    button.draggable = Boolean(editor && doc.slides.length > 1);
+    if (button.draggable) button.setAttribute('aria-keyshortcuts', 'Alt+ArrowUp Alt+ArrowDown');
+    button.type = 'button';
+    const label = slide.hidden ? t("{0}（已隐藏）", slide.name) : slide.name;
+    button.setAttribute('aria-label', t("第 {0} 张，{1}", index + 1, label));
+    button.setAttribute('aria-haspopup', 'menu');
+    button.setAttribute('aria-controls', 'slide-menu');
+    button.toggleAttribute('data-slide-hidden', Boolean(slide.hidden));
+    button.title = button.draggable ? label + t(' · 拖动排序，或按 Alt + ↑ / ↓ 移动') : label;
+    const count = document.createElement('span');
+    count.className = 'thumbnail-index';
+    count.textContent = String(index + 1).padStart(2, '0');
+    const preview = document.createElement('canvas');
+    preview.className = 'thumbnail-canvas';
+    preview.style.aspectRatio = `${doc.width} / ${doc.height}`;
+    preview.dataset.index = String(index);
+    preview.setAttribute('aria-hidden', 'true');
+    button.append(count, preview);
+    rail.add(button, doc.slides, index);
+    thumbnailObserver!.observe(preview);
+  });
+}
+
+function formatRatio(width: number, height: number): string {
+  const known = [[16, 9], [4, 3], [16, 10], [1, 1], [9, 16]];
+  const match = known.find(([a, b]) => Math.abs(width / height - a / b) < 0.004);
+  return match ? `${match[0]}∶${match[1]}` : `${Math.round(width)} × ${Math.round(height)}`;
+}
+
+function showError(message: string) {
+  byId('notice-text').textContent = message;
+  byId('notice').hidden = false;
+}
+
+function syncControls() {
+  for (const id of ['fit', 'fit-footer', 'zoom-reset', 'zoom-in', 'zoom-out']) {
+    byId<HTMLButtonElement>(id).disabled = !deck;
+  }
+  syncPageControls();
+  zoom.disabled = !deck;
+  syncEditorControls();
+}
+
+async function load(source: Promise<ArrayBuffer>, filename: string, draft?: DraftInfo) {
+  const version = ++loadVersion;
+  loading = true;
+  objectMenu.close();
+  if (slideMenu.matches(':popover-open')) slideMenu.hidePopover();
+  selector.cancelGesture();
+  selector.draw();
+  syncEditorControls();
+  byId('notice').hidden = true;
+  byId('empty').hidden = true;
+  byId('loading').hidden = false;
+  stage.setAttribute('aria-busy', 'true');
+  try {
+    const [data] = await Promise.all([source, files.flush()]);
+    if (version !== loadVersion) return;
+    const legacy = isCompoundFile(data) || /\.ppt$/i.test(filename);
+    const editable = legacy ? undefined : await readPptxDocument(data);
+    const result = editable?.presentation ?? await (await import('./legacy/ppt')).readPpt(data);
+    if (version !== loadVersion) return;
+    review.sync(undefined, -1, false);
+    notesSession = undefined;
+    editor = editable && new EditSession(result, editable.source);
+    deck = editor?.document ?? result;
+    files.opened(editor, filename, draft);
+    search.close();
+    rail.reset();
+    homeText.resetDocumentFonts();
+    page = Math.max(0, Math.min((draft?.page ?? 0), deck.slides.length - 1));
+    scale = undefined;
+    paper.hidden = false;
+    byId('filename').textContent = filename;
+    byId('filename').title = filename;
+    byId('total').textContent = String(deck.slides.length);
+    byId('aspect').textContent = formatRatio(deck.width, deck.height);
+    syncControls();
+    populateThumbnails(deck);
+    selectPage(page, !!draft);
+    if (version === 1) void files.suggestRecovery();
+  } catch (error) {
+    if (version !== loadVersion) return;
+    showError(error instanceof Error ? error.message : t('无法打开演示文稿。'));
+    byId('empty').hidden = Boolean(deck);
+  } finally {
+    if (version === loadVersion) {
+      loading = false;
+      byId('loading').hidden = true;
+      stage.setAttribute('aria-busy', 'false');
+      syncControls();
+      selector.draw();
+    }
+  }
+}
+
+function openBundled(name: string, filename: string) {
+  if (!confirmReplace()) return;
+  const example = fetch(import.meta.env.BASE_URL + name).then((response) => {
+    if (!response.ok) throw new Error(t('演示文稿暂时无法读取。'));
+    return response.arrayBuffer();
+  });
+  void load(example, filename);
+}
+
+function openFile(documentFile: File) {
+  if (!/\.pptx?$/i.test(documentFile.name)) {
+    showError(t('请选择 .ppt 或 .pptx 格式的 PowerPoint 文件。'));
+    return;
+  }
+  if (confirmReplace()) void load(documentFile.arrayBuffer(), documentFile.name);
+}
+
+function confirmReplace() {
+  if (masterMode || updatingDesign) return false;
+  inlineText.finish();
+  return !editor?.dirty || files.currentSaved || window.confirm(t('当前文稿有尚未保存的更改，仍要切换文稿吗？'));
+}
+
+function changeZoom(percent: number) {
+  if (!deck) return;
+  scale = clampZoom(percent) / 100;
+  schedulePaint();
+}
+
+function fitSlide() {
+  scale = undefined;
+  viewport.scrollTo(0, 0);
+  schedulePaint();
+}
+
+function canEdit() {
+  return Boolean(editor && !loading && document.fullscreenElement !== stage);
+}
+
+function editableSlide() {
+  return canEdit() ? editor?.document.slides[page] : undefined;
+}
+
+function canInsertSlide() {
+  return Boolean(editor?.source.masterPart || editor?.source.blankLayout);
+}
+
+function selectedTextShapes(slide: EditableSlide) {
+  return [...selector.indices].flatMap((index) => {
+    const object = slide.objects[index];
+    return object?.kind === 'shape' && object.editableText && editableObject(slide, object) ? [{ index, object }] : [];
+  });
+}
+
+function textShapeStyles(object: SlideObject & Shape) {
+  return stylesInRange(object, 0, objectText(object).length);
+}
+
+function editingSlides() {
+  return Boolean(!masterMode && canEdit() && !selector.indices.size && !inlineText.active &&
+    (rail.selected.length > 1 || thumbnails.contains(document.activeElement)));
+}
+
+function syncHomeText() {
+  const slide = editableSlide();
+  const active = Boolean(slide && inlineText.active);
+  const selected = slide && !active ? selectedTextShapes(slide).map(({ object }) => textShapeStyles(object)) : [];
+  const styles = active ? inlineText.formatState() : {
+    runs: selected.flatMap((style) => style.runs), paragraphs: selected.flatMap((style) => style.paragraphs),
+    boxes: selected.flatMap((style) => style.boxes),
+  };
+  const selectedContent = active ? inlineText.hasSelection : Boolean(slide && selector.indices.size);
+  textPainter.sync(styles?.runs[0]);
+  homeText.sync(styles, editingSlides()
+    ? { cut: slideActions(page).delete, copy: true, paste: Boolean(editor?.slideClipboard?.length) }
+    : { cut: selectedContent, copy: selectedContent, paste: active || Boolean(slide && editor?.objectClipboard?.length) }, slide?.fontPalette);
+}
+
+function formatSelectedText(style: TextFormatting) {
+  const slide = editableSlide();
+  if (!slide) return;
+  if (inlineText.active) {
+    inlineText.format(style);
+    return;
+  }
+  const selected = selectedTextShapes(slide);
+  if (!selected.length) return;
+  const objects = slide.objects.slice();
+  for (const { index, object } of selected) objects[index] = editObjectText(object, { ...style, start: 0, end: objectText(object).length });
+  replaceCurrentSlide({ ...slide, objects }, selector.indices);
+}
+
+function syncEditorControls() {
+  const enabled = canEdit();
+  if (!enabled) textPainter.cancel();
+  const slide = editableSlide();
+  const single = selector.single;
+  const selected = single !== undefined ? slide?.objects[single] : undefined;
+  const count = slide ? selector.indices.size : 0;
+  const anyShape = Boolean(slide && [...selector.indices].some((index) => slide.objects[index]?.kind === 'shape'));
+  const canPresent = !!deck && !masterMode && !loading;
+  const commandState: Record<string, boolean> = {
+    download: enabled && !masterMode && saving !== editor,
+    'apply-master': enabled && !!masterMode,
+    'cancel-master': enabled && !!masterMode,
+    'new-deck': !masterMode && !updatingDesign,
+    'open-example': !masterMode && !updatingDesign,
+    open: !masterMode && !updatingDesign,
+    present: canPresent,
+    'present-start': canPresent,
+    'present-footer': canPresent,
+    'add-slide': enabled && canInsertSlide(),
+    'duplicate-current-slide': enabled && !masterMode,
+    'delete-slide': enabled && (deck?.slides.length ?? 0) > rail.selected.length,
+    sections: enabled && !masterMode,
+    'insert-connector': enabled,
+    'insert-table': enabled,
+    'insert-chart': enabled,
+    'insert-text': enabled,
+    'home-insert-text': enabled,
+    'home-insert-picture': enabled,
+    'insert-picture': enabled,
+    'insert-shape': enabled,
+    'edit-text': enabled && (selected?.kind === 'table' ? cellAt(selected) >= 0 : selected?.kind === 'shape' && Boolean(selected.editableText)),
+    'delete-object': count > 0,
+    'rotate-left': count > 0,
+    'rotate-right': count > 0,
+    'arrange-toggle': enabled,
+    'toggle-selection-pane': enabled,
+    'select-all-objects': Boolean(slide?.objects.some((item) => editableObject(slide, item))),
+    undo: enabled && Boolean(editor?.canUndo),
+    redo: enabled && Boolean(editor?.canRedo),
+  };
+  for (const [id, available] of Object.entries(commandState)) byId<HTMLButtonElement>(id).disabled = !available;
+  if (crop.index !== undefined && (!enabled || single !== crop.index)) crop.finish(false);
+  formatTools.sync(selected, count);
+  tableTools.sync(single, selected);
+  chartTools.sync(selected);
+  review.sync(editor && !masterMode ? deck?.slides : undefined, page, enabled && !masterMode);
+  syncAlignment(count);
+  search.sync(deck, enabled);
+  const slideCommands = slideActions(page);
+  for (const button of sectionButtons) button.disabled = !slideCommands[button.dataset.sectionAction as SectionAction];
+  const actions = objectArrangements(slide);
+  for (const button of arrangeButtons) button.disabled = !actions[button.dataset.arrange as ArrangeAction];
+  if (!enabled && arrangeMenu.matches(':popover-open')) arrangeMenu.hidePopover();
+  selectionPane.sync(slide, selector.indices);
+  byId('toggle-selection-pane').setAttribute('aria-expanded', String(!pane.hidden));
+  const status = byId('selection-status');
+  const label = count ? t("已选 {0} 项", count) : rail.selected.length > 1 ? t("已选 {0} 张幻灯片", rail.selected.length) : '';
+  byId('duplicate-current-slide').title = t("复制所选 {0} 张幻灯片", rail.selected.length);
+  byId('delete-slide').title = t("删除所选 {0} 张幻灯片", rail.selected.length);
+  if (status.textContent !== label) status.textContent = label;
+  paper.toggleAttribute('data-editable', enabled);
+  files.sync(loading || !!masterMode || updatingDesign, !!editor && saving === editor);
+  if (masterMode) byId('edit-status').textContent = t('母版编辑中');
+  syncHomeText();
+  homeDrawing.sync(enabled, anyShape, slide?.fontPalette);
+  for (const trigger of document.querySelectorAll<HTMLButtonElement>('[data-edit-master]')) {
+    trigger.disabled = !enabled || saving === editor || (!masterMode && !currentMaster());
+  }
+  design.sync(deck, slide, editor?.source.layouts, enabled && saving !== editor && !!editor?.source.themeParts.length);
+}
+
+function syncAlignment(count: number) {
+  alignmentToggle.disabled = !count;
+  if (!count && alignmentMenu.matches(':popover-open')) alignmentMenu.hidePopover();
+  const toSlide = count === 1 || alignToSlide;
+  for (const button of referenceButtons) {
+    const slide = button.dataset.reference === 'slide';
+    button.disabled = !slide && count < 2;
+    button.setAttribute('aria-pressed', String(toSlide === slide));
+  }
+  for (const button of alignmentButtons) button.disabled = !canAlign(button.dataset.alignment as Alignment, count, toSlide);
+}
+
+function objectArrangements(slide: EditableSlide | undefined): Record<ArrangeAction, boolean> {
+  const indices = selector.indices;
+  const available = slide && indices.size ? availableLayerMoves(slide, indices) : { forward: false, backward: false };
+  return {
+    ...available, front: available.forward, back: available.backward,
+    group: Boolean(slide && canGroup(slide, indices)), ungroup: Boolean(slide && canUngroup(slide, indices)),
+  };
+}
+
+function replaceCurrentSlide(slide: EditableSlide, selection?: ReadonlySet<number>) {
+  if (!editor) return;
+  const objects = followConnections(editor.document.slides[page].objects, slide.objects);
+  if (objects !== slide.objects) slide = { ...slide, objects };
+  editor.replaceSlide(page, slide);
+  deck = editor.document;
+  if (selection) selector.selectIndices(selection);
+  const preview = thumbButtons[page]?.querySelector('canvas');
+  if (preview?.clientWidth && preview.clientHeight) paintSlide(preview, deck, slide, preview.clientWidth, preview.clientHeight);
+  else if (preview) thumbnailObserver?.observe(preview);
+  selectPage(page, false, true);
+}
+
+function insertObject(slide: EditableSlide, object: SlideObject) {
+  replaceCurrentSlide({ ...slide, objects: [...slide.objects, object] }, new Set([slide.objects.length]));
+  canvas.focus({ preventScroll: true });
+}
+
+function insertPresetShape(preset: ShapePreset) {
+  if (!canEdit()) return;
+  inlineText.finish();
+  const slide = editableSlide();
+  if (!slide || !deck) return;
+  const length = Math.min(deck.width * 0.25, deck.height * 0.45);
+  const breadth = Math.min(deck.height * 0.26, length);
+  const width = verticalArrow(preset) || compactShape(preset) ? breadth : length;
+  const height = verticalArrow(preset) ? length : breadth;
+  const shift = (slide.objects.filter((object) => !object.origin && object.kind === 'shape').length % 5) * 10;
+  const color = slide.fontPalette?.theme[4]?.color ?? '#2B579A';
+  insertObject(slide, {
+    kind: 'shape', name: t(shapeNames[preset]), geometry: preset, editableText: true,
+    frame: { x: (deck.width - width) / 2 + shift, y: (deck.height - height) / 2 + shift, width, height, rotation: 0, flipX: false, flipY: false },
+    fill: { kind: 'solid', color: '#DCE9F7' }, stroke: { color, width: 2, cap: 'butt', dash: [] },
+    text: { ...emptyTextBody, anchor: 'ctr',
+      paragraphs: emptyTextBody.paragraphs.map(paragraph => ({ ...paragraph, align: 'center' })) },
+  });
+}
+
+function selectedFrames() {
+  const slide = editableSlide();
+  const frames = new Map<number, Frame>();
+  for (const index of selector.indices) {
+    const object = slide?.objects[index];
+    if (object) frames.set(index, object.frame);
+  }
+  return frames;
+}
+
+function commitPhoto(index: number, original: Photo, photo: Photo) {
+  const slide = editableSlide();
+  if (!slide || slide.objects[index] !== original || photo === original) return;
+  const objects = slide.objects.slice();
+  objects[index] = photo;
+  replaceCurrentSlide({ ...slide, objects }, new Set([index]));
+}
+
+function editPhoto(action: 'crop' | 'fill' | 'reset') {
+  const index = selector.single;
+  if (index === undefined) return;
+  const photo = editableSlide()?.objects[index];
+  if (!canCrop(photo)) return;
+  selector.cancelGesture();
+  if (action === 'crop') {
+    selectTab(byId<HTMLButtonElement>('tab-format'));
+    crop.start(index, photo);
+  } else commitPhoto(index, photo, action === 'reset' ? resetCrop(photo) : fillCrop(photo));
+}
+
+async function insertPicture(file: File, replace = false) {
+  if (!editableSlide() || !deck) return;
+  inlineText.finish();
+  const session = editor;
+  const index = page;
+  const target = selector.single;
+  const slot = target === undefined ? undefined : editableSlide()?.objects[target];
+  try {
+    const data = await file.arrayBuffer();
+    const bytes = new Uint8Array(data);
+    const extension = [137, 80, 78, 71, 13, 10, 26, 10].every((byte, index) => bytes[index] === byte) ? 'png'
+      : bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255 ? 'jpeg' : undefined;
+    if (!extension) throw new Error(t('请选择 PNG 或 JPEG 图片。'));
+    const image = await decodeImage(data, `image/${extension}`);
+    if (!image?.naturalWidth || !image.naturalHeight) throw new Error(t('无法读取所选图片。'));
+    const slide = editableSlide();
+    if (session !== editor || page !== index || !slide || !deck) return;
+    if (replace) {
+      if (target === undefined || slot?.kind !== 'picture' || selector.single !== target) return;
+      commitPhoto(target, slot, { ...slot, embedded: { data, extension }, fill: { kind: 'image', image,
+        inset: [0, 0, 0, 0], crop: centeredCrop(slot.frame, image.naturalWidth, image.naturalHeight) } });
+      canvas.focus({ preventScroll: true });
+      return;
+    }
+    if (target !== undefined && slot?.kind === 'shape' && slot.placeholder?.role === 'pic') {
+      if (slide.objects[target] !== slot) return;
+      const objects = slide.objects.slice();
+      objects[target] = { kind: 'picture', linkKey: slot.linkKey, name: file.name, frame: slot.frame, placeholder: slot.placeholder,
+        embedded: { data, extension }, fill: { kind: 'image', image, inset: [0, 0, 0, 0],
+          crop: centeredCrop(slot.frame, image.naturalWidth, image.naturalHeight) } };
+      replaceCurrentSlide({ ...slide, objects }, new Set([target]));
+      canvas.focus({ preventScroll: true });
+      return;
+    }
+    const scale = Math.min(deck.width * 0.62 / image.naturalWidth, deck.height * 0.66 / image.naturalHeight, 1);
+    const width = image.naturalWidth * scale, height = image.naturalHeight * scale;
+    insertObject(slide, { kind: 'picture', name: file.name, embedded: { data, extension },
+      frame: { x: (deck.width - width) / 2, y: (deck.height - height) / 2, width, height, rotation: 0, flipX: false, flipY: false },
+      fill: { kind: 'image', image, crop: [0, 0, 0, 0], inset: [0, 0, 0, 0] },
+    });
+  } catch (error) {
+    if (session === editor && page === index) showError(error instanceof Error ? error.message : t('无法插入图片。'));
+  }
+}
+
+function styleSelectedShapes(paint: ShapePaint) {
+  inlineText.finish();
+  const slide = editableSlide();
+  if (!slide) return;
+  const objects = slide.objects.map((object, index): SlideObject => {
+    if (!selector.indices.has(index) || object.kind !== 'shape' || !editableObject(slide, object)) return object;
+    const fill = paint.fill === undefined ? object.fill : paint.fill ? { kind: 'solid' as const, color: paint.fill } : undefined;
+    const stroke = paint.outline === undefined ? object.stroke : paint.outline ? {
+      width: 2, cap: 'butt' as const, dash: [], ...object.stroke, color: paint.outline,
+    } : undefined;
+    return fill === object.fill && stroke === object.stroke ? object : { ...object, fill, stroke };
+  });
+  if (objects.some((object, index) => object !== slide.objects[index])) replaceCurrentSlide({ ...slide, objects });
+  canvas.focus({ preventScroll: true });
+}
+
+function commitText(index: number, object: SlideObject, draft: boolean) {
+  const slide = editableSlide();
+  if (!slide) return;
+  if (draft) {
+    if (index === slide.objects.length) {
+      replaceCurrentSlide({ ...slide, objects: [...slide.objects, object] }, new Set([index]));
+    }
+    return;
+  }
+  const current = slide.objects[index];
+  if (!current || current.kind !== object.kind || !editableObject(slide, current)) return;
+  const objects = slide.objects.slice();
+  objects[index] = object;
+  replaceCurrentSlide({ ...slide, objects });
+}
+
+function moveObjects(indices: ReadonlySet<number>, offset: Point) {
+  const slide = editableSlide();
+  if (!slide || !indices.size || (!offset[0] && !offset[1])) return;
+  const objects = slide.objects.map((object, index) => indices.has(index) ? displaceObject(object, offset) : object);
+  replaceCurrentSlide({ ...slide, objects });
+}
+
+function transformObjects(frames: ReadonlyMap<number, Frame>) {
+  inlineText.finish();
+  const slide = editableSlide();
+  if (!slide) return;
+  const objects = slide.objects.map((object, index) => frames.has(index) ? objectWithFrame(object, frames.get(index)!) : object);
+  if (objects.some((object, index) => object !== slide.objects[index])) replaceCurrentSlide({ ...slide, objects });
+}
+
+function arrangeObjects(action: ArrangeAction) {
+  inlineText.finish();
+  const slide = editableSlide();
+  if (!slide) return;
+  selector.cancelGesture();
+  const indices = selector.indices;
+  const result = action === 'group' ? groupObjects(slide, indices)
+    : action === 'ungroup' ? ungroupObjects(slide, indices) : moveLayers(slide, indices, action);
+  if (!result) return;
+  replaceCurrentSlide({ ...slide, objects: result.objects }, result.selection);
+  canvas.focus({ preventScroll: true });
+}
+
+function deleteObjects() {
+  inlineText.finish();
+  const slide = editableSlide();
+  const indices = selector.indices;
+  if (!slide || !indices.size) return;
+  selector.clear();
+  replaceCurrentSlide({ ...slide, objects: slide.objects.filter((_, index) => !indices.has(index)) });
+  canvas.focus({ preventScroll: true });
+}
+
+function selectedObjectCopies(slide: EditableSlide) {
+  return slide.objects.flatMap((object, index) => selector.indices.has(index) && editableObject(slide, object)
+    ? [copySlideObject(object, slide.source?.part)] : []);
+}
+
+function pasteObjects(copies: SlideObject[], offset: number, point?: Point) {
+  const slide = editableSlide();
+  if (!slide || !deck || !copies.length) return;
+  const bounds = selectionFrame(copies.map((object) => object.frame));
+  const delta: Point = point && bounds ? [
+    Math.max(0, Math.min(point[0], deck.width - bounds.width)) - bounds.x,
+    Math.max(0, Math.min(point[1], deck.height - bounds.height)) - bounds.y,
+  ] : [offset, offset];
+  const pasted = relinkCopies(copies.map((object) => displaceObject(copySlideObject(object), delta)));
+  const selection = new Set(pasted.map((_, index) => slide.objects.length + index));
+  replaceCurrentSlide({ ...slide, objects: [...slide.objects, ...pasted] }, selection);
+  canvas.focus({ preventScroll: true });
+}
+
+function objectClipboard(action: 'cut' | 'copy' | 'paste' | 'duplicate', point?: Point) {
+  inlineText.finish();
+  const slide = editableSlide();
+  if (!slide || !editor) return false;
+  if (action === 'paste') {
+    if (!editor.objectClipboard?.length) return false;
+    pasteObjects(editor.objectClipboard, (++editor.objectPasteCount % 8) * 16, point);
+  } else {
+    const copies = selectedObjectCopies(slide);
+    if (!copies.length) return false;
+    if (action === 'duplicate') pasteObjects(copies, 16);
+    else {
+      editor.objectClipboard = copies;
+      editor.objectPasteCount = action === 'cut' ? -1 : 0;
+      if (action === 'cut') deleteObjects();
+      else syncHomeText();
+    }
+  }
+  return true;
+}
+
+function runObjectAction(action: ObjectAction) {
+  const slide = editableSlide();
+  if (!slide) return;
+  switch (action) {
+    case 'cut': case 'copy': case 'paste': case 'duplicate':
+      objectClipboard(action, action === 'paste' ? objectPastePoint : undefined);
+      break;
+    case 'edit':
+      if (selector.single !== undefined) beginText(selector.single);
+      break;
+    case 'delete': deleteObjects(); break;
+    case 'format':
+      selectTab(byId<HTMLButtonElement>('tab-format'));
+      byId<HTMLInputElement>('format-x').select();
+      break;
+    case 'replace': replacementFile.click(); break;
+    case 'crop': editPhoto('crop'); break;
+    case 'flip-x': case 'flip-y':
+      selector.cancelGesture();
+      transformObjects(flipFrames(selectedFrames(), action === 'flip-x'));
+      break;
+    case 'rotate-left': selector.rotate(-Math.PI / 2); break;
+    case 'rotate-right': selector.rotate(Math.PI / 2); break;
+    case 'text-box': beginText(-1); break;
+    case 'select-all': selector.selectAll(); break;
+    case 'pane':
+      search.close();
+      chartTools.close();
+      review.closeComments();
+      selectionPane.open = true;
+      syncEditorControls();
+      (pane.querySelector<HTMLElement>('[data-selected] .selection-label') ?? pane.querySelector<HTMLElement>('.selection-label'))
+        ?.focus({ preventScroll: true });
+      break;
+    default: arrangeObjects(action);
+  }
+}
+
+function openObjectMenu(x: number, y: number, anchor: HTMLElement, index?: number, point?: Point) {
+  inlineText.finish();
+  const slide = editableSlide();
+  if (!slide) return;
+  selector.cancelGesture();
+  if (index === -1) selector.clear();
+  else if (index !== undefined && !selector.indices.has(index)) selector.select(index);
+  const selected = Boolean(selector.indices.size);
+  const single = selector.single;
+  const object = single === undefined ? undefined : slide.objects[single];
+  objectPastePoint = selected ? undefined : point;
+  objectMenu.open(x, y, anchor, selected, {
+    ...objectArrangements(slide),
+    cut: selected, copy: selected, paste: Boolean(editor?.objectClipboard?.length), duplicate: selected, delete: selected,
+    format: selected, 'flip-x': selected, 'flip-y': selected, replace: object?.kind === 'picture', crop: canCrop(object),
+    'rotate-left': selected, 'rotate-right': selected, edit: object?.kind === 'table' ? cellAt(object) >= 0 : object?.kind === 'shape' && Boolean(object.editableText),
+    'text-box': true, 'select-all': slide.objects.some((item) => editableObject(slide, item)), pane: true,
+  });
+}
+
+function openPaneObjectMenu(event: MouseEvent | KeyboardEvent, index: number, anchor: HTMLElement) {
+  if (!canEdit()) return;
+  const bounds = anchor.getBoundingClientRect();
+  const mouse = event instanceof MouseEvent;
+  openObjectMenu(mouse ? event.clientX : bounds.right, mouse ? event.clientY : bounds.top, anchor, index);
+  event.preventDefault();
+  event.stopPropagation();
+}
+
+function refreshDocument(index: number, preserveSelection = false, selection?: number[]) {
+  if (!editor) return;
+  deck = editor.document;
+  byId('total').textContent = String(deck.slides.length);
+  populateThumbnails(deck);
+  selectPage(index, true, preserveSelection, selection);
+}
+
+function slideActions(index: number | undefined): Record<SlideAction, boolean> {
+  const count = deck?.slides.length ?? 0;
+  const hasSlide = index !== undefined && index >= 0 && index < count;
+  const edit = hasSlide && canEdit() && !masterMode;
+  const indices = hasSlide ? rail.targets(index) : [];
+  const section = hasSlide && deck?.slides[index].section;
+  return {
+    add: canEdit() && canInsertSlide(), duplicate: edit, delete: edit && count > indices.length,
+    cut: edit && count > indices.length, copy: edit, paste: canEdit() && Boolean(editor?.slideClipboard?.length),
+    up: edit && indices[0] > 0, down: edit && indices.at(-1)! < count - 1, hide: edit, present: hasSlide && !loading && !masterMode,
+    'add-section': edit && (!section || deck?.slides[index - 1]?.section?.id === section.id),
+    'rename-section': edit && Boolean(section), 'remove-section': edit && Boolean(section),
+    'remove-sections': edit && Boolean(section),
+  };
+}
+
+function chooseLayout(layout: SlideLayout, insert: boolean) {
+  if (!editor || !canEdit() || !editor.source.layouts.includes(layout)) return;
+  inlineText.finish();
+  const slides = editor.document.slides.slice();
+  if (insert) slides.splice(page + 1, 0, { ...slideFromLayout(layout), section: slides[page].section });
+  else slides[page] = applyLayout(slides[page], layout);
+  editor.apply(page, slides);
+  refreshDocument(insert ? page + 1 : page);
+  canvas.focus({ preventScroll: true });
+}
+
+function currentMaster() {
+  const part = editor?.document.slides[page]?.layoutPart;
+  return editor?.source.layouts.find(layout => layout.part === part)?.masterPart ?? editor?.source.masterPart;
+}
+
+function showDesignSession(session: EditSession, index: number) {
+  editor = session;
+  rail.reset();
+  homeText.resetDocumentFonts();
+  refreshDocument(index);
+  canvas.focus({ preventScroll: true });
+}
+
+// A master draft has its own history. Only commit the parent after the edited package fully reopens.
+async function updateDesign(action: 'enter' | 'apply' | 'cancel' | ThemePreset) {
+  if (!editor || !canEdit() || saving === editor) return;
+  inlineText.finish();
+  crop.finish(action !== 'cancel');
+  selector.cancelGesture();
+  search.close();
+  const session = editor;
+  const parent = masterMode?.parent ?? editor;
+  const index = masterMode?.page ?? page;
+  const part = currentMaster();
+  const returnTab = ribbonTabs.find(button => button.getAttribute('aria-selected') === 'true');
+  loading = updatingDesign = true;
+  byId('loading').hidden = false;
+  byId('notice').hidden = true;
+  stage.setAttribute('aria-busy', 'true');
+  syncControls();
+  try {
+    if (action === 'enter') {
+      if (!part || masterMode) return;
+      const source = await readMasterSource(parent.source, part);
+      const scope = masterBackgroundScope(parent.document.slides, parent.source, part);
+      masterMode = { parent, page: index, tab: returnTab ?? byId('tab-design'), scope };
+      design.setMasterMode(scope);
+      showDesignSession(new EditSession(parent.document, source), 0);
+      selectTab(byId('tab-design'));
+      byId('panel-design').scrollLeft = 0;
+      return;
+    }
+    if (typeof action === 'string' ? !masterMode : !!masterMode) return;
+    const reset = action === 'apply' && design.followMaster ? masterMode?.scope : undefined;
+    if (typeof action !== 'string' || (action === 'apply' && (session.dirty || reset))) {
+      const { writePptx } = await import('./pptx-write');
+      const edit = typeof action === 'string' ? { master: session, resetLayouts: reset?.layoutOverrides } : { theme: action };
+      // Work on a snapshot so errors and cancellation cannot alter the parent.
+      const doc = reset ? { ...parent.document, slides: parent.document.slides.map(slide =>
+        reset.slideOverrides.has(slide) ? withBackground(slide, null) : slide) } : parent.document;
+      const blob = await writePptx(doc, parent.source, edit);
+      const result = await readPptxDocument(await blob.arrayBuffer());
+      parent.rebase(index, result.source);
+    }
+    const tab = masterMode?.tab;
+    if (masterMode) {
+      masterMode = undefined;
+      design.setMasterMode();
+    }
+    showDesignSession(parent, index);
+    if (tab) selectTab(tab);
+  } catch (error) {
+    showError(error instanceof Error ? error.message : t('应用设计失败。'));
+  } finally {
+    loading = updatingDesign = false;
+    byId('loading').hidden = true;
+    stage.setAttribute('aria-busy', 'false');
+    syncControls();
+    selector.draw();
+  }
+}
+
+for (const button of document.querySelectorAll('[data-edit-master]')) {
+  button.addEventListener('click', () => void updateDesign(masterMode ? 'apply' : 'enter'));
+}
+byId('apply-master').addEventListener('click', () => void updateDesign('apply'));
+byId('cancel-master').addEventListener('click', () => void updateDesign('cancel'));
+
+function changeBackground(color: SlideBackground, all: boolean) {
+  if (!editor || !canEdit()) return;
+  inlineText.finish();
+  const { layouts } = editor.source;
+  const slides = editor.document.slides.map((slide, index) => {
+    if (!all && index !== page) return slide;
+    if (masterMode && color === null && slide.source) {
+      const original = slide.source.original;
+      return { ...slide, background: original.background, customBackground: original.customBackground, backgroundOverride: undefined };
+    }
+    return withBackground(slide, color, layouts.find(item => item.part === slide.layoutPart));
+  });
+  editor.apply(page, slides);
+  refreshDocument(page, true);
+}
+
+function applySlides(change?: SlideChange) {
+  if (!editor || masterMode || !canEdit() || !change) return;
+  editor.apply(page, change.slides);
+  refreshDocument(change.selected[0], false, change.selected);
+  thumbButtons[page]?.focus({ preventScroll: true });
+}
+
+function runSection(action: SectionAction, index: number) {
+  if (!editor || !slideActions(index)[action]) return;
+  const slides = editor.document.slides;
+  const commit = (name?: string) => {
+    sectionForm.hidden = true;
+    if (slides !== editor?.document.slides) return;
+    const updated = changeSection(slides, index, action, name);
+    if (updated !== slides) applySlides({ slides: updated, selected: [index] });
+  };
+  if (action === 'remove-section' || action === 'remove-sections') return commit();
+  byId('rail').hidden = false;
+  byId<HTMLInputElement>('toggle-thumbnails').checked = true;
+  search.close();
+  sectionForm.hidden = false;
+  byId('section-label').textContent = action === 'add-section' ? t('添加节') : t('重命名节');
+  sectionInput.value = action === 'add-section' ? t('未命名节') : slides[index].section!.name;
+  sectionInput.focus();
+  sectionInput.select();
+  sectionForm.onsubmit = event => {
+    event.preventDefault();
+    if (sectionInput.value.trim()) commit(sectionInput.value);
+  };
+}
+
+function changeSlides(action: Exclude<SlideAction, 'present'>, index = page) {
+  if (!editor || !slideActions(index)[action]) return;
+  inlineText.finish();
+  const slides = editor.document.slides;
+  const indices = rail.targets(index);
+  const last = indices.at(-1)!;
+  switch (action) {
+    case 'add': {
+      const slide = slides[index];
+      const { layouts, blankLayout } = editor.source;
+      const active = layouts.find(item => item.part === slide.layoutPart);
+      const blank = layouts.find(item => item.masterPart === active?.masterPart && item.type === 'blank')
+        ?? layouts.find(item => item.part === blankLayout);
+      const next = slides.slice();
+      const inserted = blank ? slideFromLayout(blank) :
+        { name: t('空白幻灯片'), fontPalette: slide.fontPalette, objects: [], omitted: 0 };
+      next.splice(index + 1, 0, { ...inserted, section: slide.section });
+      return applySlides({ slides: next, selected: [index + 1] });
+    }
+    case 'up': case 'down': return applySlides(stepSlides(slides, indices, action === 'up' ? -1 : 1));
+    case 'copy': case 'cut':
+      editor.slideClipboard = indices.map(i => slides[i]);
+      if (action === 'cut') return applySlides(deleteSlides(slides, indices));
+      syncHomeText();
+      return;
+    case 'paste': return applySlides(insertCopies(slides, last, editor.slideClipboard!));
+    case 'duplicate': return applySlides(insertCopies(slides, last, indices.map(i => slides[i])));
+    case 'delete': return applySlides(deleteSlides(slides, indices));
+    case 'hide': {
+      const hidden = !indices.every(i => slides[i].hidden);
+      const next = slides.slice();
+      for (const i of indices) next[i] = { ...slides[i], hidden };
+      return applySlides({ slides: next, selected: indices });
+    }
+    default: runSection(action, index);
+  }
+}
+
+function openSlideMenu(x: number, y: number, index: number | undefined) {
+  const actions = slideActions(index);
+  if (loading || !Object.values(actions).some(Boolean)) return false;
+  if (slideMenu.matches(':popover-open')) slideMenu.hidePopover();
+  if (index !== undefined) {
+    selectPage(index, false, false, rail.targets(index));
+    thumbButtons[index]?.focus({ preventScroll: true });
+  }
+  slideMenuIndex = index;
+  slideMenu.querySelector<HTMLElement>('.slide-menu-current')!.hidden = index === undefined;
+  byId('slide-menu-visibility').textContent = rail.selected.every(i => deck?.slides[i]?.hidden) ? t('取消隐藏幻灯片') : t('隐藏幻灯片');
+  for (const button of slideMenuButtons) button.disabled = !actions[button.dataset.slideAction as SlideAction];
+  slideMenu.showPopover();
+  const { width, height } = slideMenu.getBoundingClientRect();
+  slideMenu.style.left = `${Math.max(8, Math.min(x, window.innerWidth - width - 8))}px`;
+  slideMenu.style.top = `${Math.max(8, Math.min(y, window.innerHeight - height - 8))}px`;
+  slideMenuButtons.find((button) => !button.disabled && !button.closest('[hidden]'))?.focus({ preventScroll: true });
+  return true;
+}
+
+function changeHistory(redo: boolean) {
+  if (!editor || !canEdit()) return;
+  const railFocused = thumbnails.contains(document.activeElement);
+  const source = editor.source;
+  const index = redo ? editor.redo(page) : editor.undo(page);
+  if (index === undefined) return;
+  if (source !== editor.source) homeText.resetDocumentFonts();
+  const textIndex = inlineText.index;
+  const keepEditing = textIndex !== undefined && index === page && inlineText.restore(editor.document.slides[index]?.objects[textIndex]);
+  if (!keepEditing) inlineText.finish();
+  const keepTable = selector.single !== undefined && index === page &&
+    tableTools.retainsSelection(editor.document.slides[index]?.objects[selector.single]);
+  const keepChart = selector.single !== undefined && index === page &&
+    chartTools.retainsSelection(editor.document.slides[index]?.objects[selector.single]);
+  refreshDocument(index, keepEditing || keepTable || keepChart);
+  if (railFocused) thumbButtons[index]?.focus({ preventScroll: true });
+  if (textIndex !== undefined && !keepEditing) canvas.focus({ preventScroll: true });
+}
+
+function beginText(index: number, point?: Point) {
+  if (!canEdit()) return;
+  if (inlineText.active && inlineText.index === index) return;
+  inlineText.finish();
+  const slide = editableSlide();
+  if (!slide || !deck) return;
+  selector.cancelGesture();
+  if (index < 0) {
+    selector.clear();
+    inlineText.begin(slide.objects.length, createTextBox(deck, slide), true);
+  } else {
+    const object = slide.objects[index];
+    if (object?.kind === 'picture') {
+      if (canCrop(object)) editPhoto('crop');
+      else selectTab(byId<HTMLButtonElement>('tab-format'));
+      return;
+    }
+    if (object?.kind === 'chart') {
+      chartTools.open();
+      return;
+    }
+    if (object?.kind === 'table') {
+      selectTab(byId('tab-home'));
+      const position = point ? cellAt(object, point) : tableTools.position;
+      if (object.cells[position]?.editableText) inlineText.beginCell(index, object, position, point);
+      return;
+    }
+    if (object?.kind === 'shape' && object.placeholder?.role === 'pic') {
+      pictureFile.click();
+      return;
+    }
+    if (object?.kind === 'shape' && object.editableText) inlineText.begin(index, object, false, point);
+  }
+}
+
+function handleObjectKey(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    if (!selector.cancelGesture()) selector.clear();
+  } else if (event.key === 'Delete' || event.key === 'Backspace') deleteObjects();
+  else if (event.key === 'Enter' || event.key === 'F2') {
+    if (selector.single !== undefined) beginText(selector.single);
+  } else {
+    const step = event.shiftKey ? 10 : 1;
+    const moves: Record<string, Point> = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
+    if (!Object.hasOwn(moves, event.key)) return false;
+    selector.cancelGesture();
+    moveObjects(selector.indices, moves[event.key]);
+  }
+  event.preventDefault();
+  return true;
+}
+
+async function download(asName?: string) {
+  if (masterMode) return updateDesign('apply');
+  crop.finish(true);
+  if (!editor || !canEdit() || saving === editor) return;
+  const session = editor;
+  const documentSnapshot = session.document;
+  const sourceSnapshot = session.source;
+  const filename = asName || byId('filename').textContent?.replace(/\.pptx?$/i, '') || t('演示文稿');
+  byId('notice').hidden = true;
+  saving = session;
+  syncEditorControls();
+  try {
+    const { writePptx } = await import('./pptx-write');
+    const blob = await writePptx(documentSnapshot, sourceSnapshot);
+    if (editor !== session) return;
+    downloadBlob(blob, filename + '.pptx');
+    session.saved = documentSnapshot;
+    files.downloaded();
+  } catch (error) {
+    if (editor === session) showError(error instanceof Error ? error.message : t('无法生成 PPTX 文件。'));
+  } finally {
+    if (saving === session) saving = undefined;
+    syncEditorControls();
+  }
+}
+
+const connectorMenu = byId('connector-menu');
+bindRibbonPopover(byId('insert-connector'), connectorMenu);
+for (const choice of connectorMenu.querySelectorAll<HTMLButtonElement>('[data-connector]')) {
+  choice.onclick = () => {
+    connectorMenu.hidePopover();
+    inlineText.finish();
+    const slide = editableSlide();
+    if (!slide || !deck) return;
+    const objects = withKeys(slide.objects);
+    const targets = [...selector.indices].map(index => objects[index]);
+    const line = createConnector(deck, targets, choice.dataset.connector as ConnectorType, choice.hasAttribute('data-arrow'));
+    insertObject({ ...slide, objects }, line);
+  };
+}
+
+byId('insert-chart').onclick = () => {
+  inlineText.finish();
+  const slide = editableSlide();
+  if (!slide || !deck) return;
+  insertObject(slide, createChart(deck));
+  chartTools.open();
+};
+
+const tableMenu = byId<HTMLFormElement>('table-menu');
+const rows = byId<HTMLInputElement>('table-rows');
+const columns = byId<HTMLInputElement>('table-columns');
+bindRibbonPopover(byId('insert-table'), tableMenu);
+function markGrid(r: number, c: number) {
+  byId('table-title').textContent = c + t(' 列 × ') + r + t(' 行');
+  for (const [i, button] of byId('table-grid').querySelectorAll('button').entries()) {
+    button.classList.toggle('active', i % 10 < c && Math.floor(i / 10) < r);
+  }
+}
+for (let r = 1; r <= 8; r++) for (let c = 1; c <= 10; c++) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  onLanguageChange(() => { button.setAttribute('aria-label', c + t(' 列 ') + r + t(' 行')); });
+  const choose = () => {
+    rows.value = String(r);
+    columns.value = String(c);
+    markGrid(r, c);
+  };
+  button.onpointerenter = button.onfocus = () => markGrid(r, c);
+  button.onclick = () => { choose(); tableMenu.requestSubmit(); };
+  byId('table-grid').append(button);
+}
+const showTableSize = () => markGrid(rows.valueAsNumber || 0, columns.valueAsNumber || 0);
+tableMenu.oninput = tableMenu.onbeforetoggle = showTableSize;
+byId('table-grid').onpointerleave = showTableSize;
+byId('table-grid').addEventListener('keydown', event => {
+  const delta: Record<string, number> = { ArrowUp: -10, ArrowDown: 10, ArrowLeft: -1, ArrowRight: 1 };
+  if (!Object.hasOwn(delta, event.key)) return;
+  event.stopPropagation();
+  event.preventDefault();
+  const choices = Array.from(byId('table-grid').querySelectorAll('button'));
+  choices[choices.indexOf(event.target as HTMLButtonElement) + delta[event.key]]?.focus();
+});
+tableMenu.onsubmit = event => {
+  event.preventDefault();
+  tableMenu.hidePopover();
+  inlineText.finish();
+  const slide = editableSlide();
+  if (!slide || !deck) return;
+  insertObject(slide, createTable(deck, rows.valueAsNumber, columns.valueAsNumber, slide.fontPalette?.theme[4].color ?? '#2B579A'));
+  beginText(slide.objects.length);
+};
+
+byId('insert-text').addEventListener('click', () => beginText(-1));
+byId('home-insert-text').addEventListener('click', () => beginText(-1));
+for (const id of ['home-insert-picture', 'insert-picture']) {
+  byId(id).addEventListener('click', () => pictureFile.click());
+}
+pictureFile.addEventListener('change', () => {
+  const image = pictureFile.files?.[0];
+  if (image) void insertPicture(image);
+  pictureFile.value = '';
+});
+replacementFile.addEventListener('change', () => {
+  const image = replacementFile.files?.[0];
+  if (image) void insertPicture(image, true);
+  replacementFile.value = '';
+});
+byId('replace-picture').onclick = () => runObjectAction('replace');
+byId('crop-picture').onclick = () => editPhoto('crop');
+byId('crop-reset').onclick = () => editPhoto('reset');
+byId('crop-fill').onclick = () => editPhoto('fill');
+for (const button of document.querySelectorAll<HTMLButtonElement>('[data-format-action]')) {
+  button.addEventListener('click', () => {
+    closeArrangeMenu();
+    runObjectAction(button.dataset.formatAction as ObjectAction);
+  });
+}
+function closeArrangeMenu() {
+  if (arrangeMenu.matches(':popover-open')) arrangeMenu.hidePopover();
+}
+byId('edit-text').addEventListener('click', () => {
+  closeArrangeMenu();
+  if (selector.single !== undefined) beginText(selector.single);
+});
+byId('delete-object').addEventListener('click', () => {
+  closeArrangeMenu();
+  deleteObjects();
+});
+byId('rotate-left').addEventListener('click', () => {
+  closeArrangeMenu();
+  selector.rotate(-Math.PI / 2);
+});
+byId('rotate-right').addEventListener('click', () => {
+  closeArrangeMenu();
+  selector.rotate(Math.PI / 2);
+});
+bindRibbonPopover(alignmentToggle, alignmentMenu);
+for (const button of referenceButtons) {
+  button.addEventListener('click', () => {
+    alignToSlide = button.dataset.reference === 'slide';
+    syncAlignment(selector.indices.size);
+  });
+}
+for (const button of alignmentButtons) {
+  button.addEventListener('click', () => {
+    alignmentMenu.hidePopover();
+    const slide = editableSlide();
+    if (!slide || !deck) return;
+    selector.cancelGesture();
+    const frames = new Map(Array.from(selector.indices, index => [index, slide.objects[index].frame]));
+    transformObjects(alignFrames(frames, deck, button.dataset.alignment as Alignment, frames.size === 1 || alignToSlide));
+    canvas.focus({ preventScroll: true });
+  });
+}
+bindRibbonPopover(arrangeToggle, arrangeMenu);
+for (const button of arrangeButtons) {
+  button.addEventListener('click', () => {
+    arrangeMenu.hidePopover();
+    arrangeObjects(button.dataset.arrange as ArrangeAction);
+  });
+}
+byId('toggle-selection-pane').addEventListener('click', () => {
+  closeArrangeMenu();
+  selector.cancelGesture();
+  search.close();
+  chartTools.close();
+  review.closeComments();
+  selectionPane.open = !selectionPane.open;
+  syncEditorControls();
+});
+byId('close-selection-pane').addEventListener('click', () => {
+  selectionPane.open = false;
+  syncEditorControls();
+  if (arrangeToggle.getClientRects().length) arrangeToggle.focus({ preventScroll: true });
+  else canvas.focus({ preventScroll: true });
+});
+byId('select-all-objects').addEventListener('click', () => selector.selectAll());
+paper.addEventListener('contextmenu', (event) => {
+  if (!canEdit()) return;
+  const { index, point } = selector.contextTarget(event);
+  openObjectMenu(event.clientX, event.clientY, canvas, index, point);
+  event.preventDefault();
+});
+paper.addEventListener('keydown', (event) => {
+  if (!canEdit() || inlineText.active || (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10'))) return;
+  const bounds = (selector.indices.size ? byId('selection-resize') : canvas).getBoundingClientRect();
+  const left = bounds.width ? bounds.right : canvas.getBoundingClientRect().left;
+  const top = bounds.height ? bounds.top : canvas.getBoundingClientRect().top;
+  openObjectMenu(left, top, event.target instanceof HTMLElement ? event.target : canvas);
+  event.preventDefault();
+  event.stopPropagation();
+});
+viewport.addEventListener('scroll', () => objectMenu.close(), { passive: true });
+byId('hide-master').addEventListener('change', event => {
+  const slide = editableSlide();
+  if (slide) replaceCurrentSlide({ ...slide, hideMaster: (event.target as HTMLInputElement).checked });
+});
+function openSearch(replacing: boolean) {
+  if (!deck || loading || document.fullscreenElement === stage) return;
+  const input = byId<HTMLTextAreaElement>('text-input');
+  sectionForm.hidden = true;
+  const query = inlineText.hasSelection ? input.value.slice(input.selectionStart, input.selectionEnd) : '';
+  inlineText.finish();
+  selectionPane.open = false;
+  syncEditorControls();
+  chartTools.close();
+  review.closeComments();
+  search.open(replacing, query);
+}
+for (const id of ['find', 'replace']) byId(id).onmousedown = event => event.preventDefault();
+byId('find').onclick = () => openSearch(false);
+byId('replace').onclick = () => openSearch(true);
+document.addEventListener('keydown', event => {
+  const key = event.key.toLowerCase();
+  if (!deck || !(event.metaKey || event.ctrlKey) || event.isComposing ||
+    !(key === 'f' || (event.ctrlKey && key === 'h')) || document.fullscreenElement === stage) return;
+  event.preventDefault();
+  event.stopPropagation();
+  openSearch(key === 'h' || event.altKey);
+}, true);
+paper.addEventListener('pointerdown', () => {
+  if (rail.selected.length > 1) { rail.sync(page); syncEditorControls(); }
+}, true);
+bindRibbonPopover(byId<HTMLButtonElement>('sections'), sectionMenu);
+for (const button of sectionButtons) button.onclick = () => {
+  sectionMenu.hidePopover();
+  changeSlides(button.dataset.sectionAction as SectionAction);
+};
+byId('cancel-section').onclick = () => {
+  sectionForm.hidden = true;
+  thumbButtons[page]?.focus({ preventScroll: true });
+};
+sectionInput.onkeydown = event => { if (event.key === 'Escape') byId('cancel-section').click(); };
+byId('add-slide').addEventListener('click', () => changeSlides('add'));
+byId('duplicate-current-slide').addEventListener('click', () => changeSlides('duplicate'));
+byId('delete-slide').addEventListener('click', () => changeSlides('delete'));
+thumbnails.addEventListener('focusin', syncHomeText);
+thumbnails.addEventListener('focusout', () => queueMicrotask(syncHomeText));
+thumbnails.addEventListener('contextmenu', (event) => {
+  const button = (event.target as Element).closest<HTMLButtonElement>('.thumbnail');
+  const index = button ? thumbButtons.indexOf(button) : undefined;
+  if (openSlideMenu(event.clientX, event.clientY, index)) event.preventDefault();
+});
+thumbnails.addEventListener('keydown', (event) => {
+  const index = thumbButtons.indexOf(event.target as HTMLButtonElement);
+  if (index < 0) return;
+  if (event.ctrlKey || event.metaKey) {
+    const key = event.key.toLowerCase();
+    if (!['a', 'c', 'x', 'v', 'd'].includes(key) || !canEdit()) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (key === 'a') selectPage(index, false, false, range(0, thumbButtons.length - 1));
+    else changeSlides(key === 'x' ? 'cut' : key === 'c' ? 'copy' : key === 'v' ? 'paste' : 'duplicate', index);
+    return;
+  }
+  if (event.shiftKey && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
+    event.preventDefault();
+    event.stopPropagation();
+    const target = event.key === 'Home' ? 0 : event.key === 'End' ? thumbButtons.length - 1
+      : index + (['ArrowUp', 'ArrowLeft'].includes(event.key) ? -1 : 1);
+    if (thumbButtons[target]) rail.pick(target, event);
+    return;
+  }
+  if (event.key === 'Escape') { selectPage(index); return; }
+  if (event.altKey) {
+    if (canEdit() && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+      event.preventDefault();
+      changeSlides(event.key === 'ArrowUp' ? 'up' : 'down', index);
+    }
+    return;
+  }
+  if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+    const bounds = thumbButtons[index].getBoundingClientRect();
+    if (openSlideMenu(bounds.right, bounds.top, index)) event.preventDefault();
+  } else if (['Delete', 'Backspace'].includes(event.key) && slideActions(index).delete) {
+    changeSlides('delete', index);
+    thumbButtons[page]?.focus({ preventScroll: true });
+    event.preventDefault();
+  }
+});
+thumbnails.addEventListener('scroll', () => {
+  if (slideMenu.matches(':popover-open')) slideMenu.hidePopover();
+}, { passive: true });
+slideMenu.addEventListener('keydown', (event) => {
+  event.stopPropagation();
+  if (event.key === 'Escape' || event.key === 'Tab') {
+    slideMenu.hidePopover();
+    if (event.key === 'Escape') event.preventDefault();
+    return;
+  }
+  if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
+  event.preventDefault();
+  const buttons = slideMenuButtons.filter((button) => !button.disabled && !button.closest('[hidden]'));
+  const current = buttons.findIndex((button) => button === document.activeElement);
+  const offset = event.key === 'ArrowUp' ? -1 : 1;
+  const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
+    : (current + offset + buttons.length) % buttons.length;
+  buttons[next]?.focus();
+});
+for (const button of slideMenuButtons) {
+  button.addEventListener('click', () => {
+    if (!slideMenu.matches(':popover-open')) return;
+    const action = button.dataset.slideAction as SlideAction;
+    slideMenu.hidePopover();
+    if (action === 'present') {
+      void present(false);
+    } else {
+      changeSlides(action, slideMenuIndex ?? (deck?.slides.length ?? 1) - 1);
+      if (sectionForm.hidden) thumbButtons[page]?.focus({ preventScroll: true });
+    }
+  });
+}
+byId('undo').addEventListener('click', () => changeHistory(false));
+byId('redo').addEventListener('click', () => changeHistory(true));
+byId('download').addEventListener('click', () => { void download(); });
+window.addEventListener('beforeunload', (event) => {
+  if ((!editor?.dirty && !masterMode?.parent.dirty) || (!masterMode && files.currentSaved)) return;
+  event.preventDefault();
+  event.returnValue = '';
+});
+
+for (const id of ['open', 'empty-open']) {
+  byId(id).addEventListener('click', () => file.click());
+}
+byId('open-example').addEventListener('click', () => openBundled('forma.pptx', t('FORMA 空间设计.pptx')));
+byId('new-deck').addEventListener('click', () => openBundled('blank.pptx', t('未命名演示文稿.pptx')));
+file.addEventListener('change', () => {
+  if (file.files?.[0]) openFile(file.files[0]);
+  file.value = '';
+});
+byId('dismiss').addEventListener('click', () => { byId('notice').hidden = true; });
+previous.addEventListener('click', () => selectPage(adjacentPage(page, -1) ?? page, true));
+next.addEventListener('click', () => selectPage(adjacentPage(page, 1) ?? page, true));
+byId('fit').addEventListener('click', fitSlide);
+byId('fit-footer').addEventListener('click', fitSlide);
+byId('zoom-reset').addEventListener('click', () => changeZoom(100));
+byId('zoom-in').addEventListener('click', () => changeZoom(displayPercent + 10));
+byId('zoom-out').addEventListener('click', () => changeZoom(displayPercent - 10));
+zoom.addEventListener('input', () => changeZoom(Number(zoom.value)));
+const showThumbnails = byId<HTMLInputElement>('toggle-thumbnails');
+showThumbnails.addEventListener('change', () => {
+  if (slideMenu.matches(':popover-open')) slideMenu.hidePopover();
+  byId('rail').hidden = !showThumbnails.checked;
+});
+async function present(fromStart: boolean) {
+  if (loading || masterMode) return;
+  objectMenu.close();
+  inlineText.finish();
+  selector.cancelGesture();
+  const start = fromStart ? deck?.slides.findIndex((slide) => !slide.hidden) : page;
+  if (start === -1 || start === undefined) {
+    showError(t('所有幻灯片均已隐藏。'));
+    return;
+  }
+  try {
+    await stage.requestFullscreen();
+    if (fromStart) selectPage(start, true);
+    canvas.focus({ preventScroll: true });
+  } catch {
+    showError(t('当前浏览器无法进入全屏模式。'));
+  }
+}
+
+for (const id of ['present', 'present-footer']) byId(id).addEventListener('click', () => { void present(false); });
+byId('present-start').addEventListener('click', () => { void present(true); });
+
+const ribbon = document.querySelector<HTMLElement>('.ribbon')!;
+const ribbonBack = byId<HTMLButtonElement>('ribbon-back');
+const ribbonForward = byId<HTMLButtonElement>('ribbon-forward');
+const activePanel = () => ribbon.querySelector<HTMLElement>('.ribbon-panel:not([hidden])')!;
+
+function syncRibbonSteps() {
+  const panel = activePanel();
+  // Compare against the full ribbon so the arrows never cause their own overflow.
+  const fits = panel.scrollWidth <= ribbon.clientWidth;
+  ribbonBack.hidden = ribbonForward.hidden = fits;
+  ribbonBack.disabled = panel.scrollLeft < 1;
+  ribbonForward.disabled = panel.scrollLeft + panel.clientWidth >= panel.scrollWidth - 1;
+}
+
+const ribbonSize = new ResizeObserver(syncRibbonSteps);
+ribbonSize.observe(ribbon);
+for (const panel of ribbon.querySelectorAll<HTMLElement>('.ribbon-panel')) {
+  panel.addEventListener('scroll', syncRibbonSteps, { passive: true });
+  for (const group of panel.children) ribbonSize.observe(group);
+}
+for (const step of [ribbonBack, ribbonForward]) {
+  step.onmousedown = event => event.preventDefault();
+  step.onclick = () => {
+    const panel = activePanel();
+    panel.scrollBy({ left: (step === ribbonBack ? -1 : 1) * panel.clientWidth * .8,
+      behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+  };
+}
+
+const ribbonTabs = Array.from(byId('ribbon-tabs').querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+function selectTab(selected: HTMLButtonElement) {
+  for (const tab of ribbonTabs) {
+    const isSelected = tab === selected;
+    tab.setAttribute('aria-selected', String(isSelected));
+    tab.tabIndex = isSelected ? 0 : -1;
+    byId(tab.getAttribute('aria-controls')!).hidden = !isSelected;
+  }
+  selected.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  syncRibbonSteps();
+  tableTools.draw();
+}
+
+for (const tab of ribbonTabs) {
+  tab.addEventListener('click', () => selectTab(tab));
+  tab.addEventListener('keydown', (event) => {
+    if (event.altKey || event.metaKey || event.ctrlKey) return;
+    const visible = ribbonTabs.filter(button => !button.hidden);
+    const count = visible.length, index = visible.indexOf(tab);
+    const keys: Record<string, number> = {
+      ArrowLeft: (index + count - 1) % count, ArrowRight: (index + 1) % count,
+      Home: 0, End: count - 1,
+    };
+    if (!Object.hasOwn(keys, event.key)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const selected = visible[keys[event.key]];
+    selectTab(selected);
+    selected.focus();
+  });
+}
+
+let scaleBeforeFullscreen: number | undefined;
+document.addEventListener('fullscreenchange', () => {
+  if (document.fullscreenElement === stage) {
+    scaleBeforeFullscreen = scale;
+    fitSlide();
+  } else {
+    scale = scaleBeforeFullscreen;
+    schedulePaint();
+  }
+  syncPageControls();
+  syncEditorControls();
+  selector.draw();
+});
+
+document.addEventListener('keydown', (event) => {
+  if (!deck || event.defaultPrevented || event.isComposing ||
+      event.target instanceof HTMLSelectElement || event.target instanceof HTMLTextAreaElement) return;
+  const input = event.target instanceof HTMLInputElement ? event.target : undefined;
+  if (masterMode && event.key === 'Escape' && canEdit() && !inlineText.active &&
+      (!input || input.type === 'checkbox' || input.id === 'background-color') &&
+      !document.querySelector(':popover-open, dialog[open]')) {
+    event.preventDefault();
+    if (selector.cancelGesture()) return;
+    if (selector.indices.size) selector.clear();
+    else void updateDesign('apply');
+    return;
+  }
+  if (input) return;
+  if (event.altKey) {
+    if (canEdit() && selector.indices.size && !event.ctrlKey && !event.metaKey && event.target instanceof Node &&
+      (paper.contains(event.target) || pane.contains(event.target)) && ['ArrowLeft', 'ArrowRight'].includes(event.key)) {
+      event.preventDefault();
+      selector.rotate(event.key === 'ArrowLeft' ? -rotationStep : rotationStep);
+    }
+    return;
+  }
+  if (editor && canEdit() && (event.metaKey || event.ctrlKey)) {
+    const key = event.key.toLowerCase();
+    const clipboard: Record<string, 'cut' | 'copy' | 'paste' | 'duplicate'> = { x: 'cut', c: 'copy', v: 'paste', d: 'duplicate' };
+    if (Object.hasOwn(clipboard, key) && !event.shiftKey && event.target instanceof Node &&
+      (paper.contains(event.target) || pane.contains(event.target))) {
+      if (objectClipboard(clipboard[key])) event.preventDefault();
+    } else if (key === 'a') {
+      event.preventDefault();
+      selector.selectAll();
+      if (!(event.target instanceof Node && pane.contains(event.target))) canvas.focus({ preventScroll: true });
+    } else if (key === 'z' || key === 'y') {
+      event.preventDefault();
+      changeHistory(key === 'y' || event.shiftKey);
+    } else if (key === 's') {
+      event.preventDefault();
+      void download();
+    } else if (key === 'g' && selector.indices.size) {
+      event.preventDefault();
+      arrangeObjects(event.shiftKey ? 'ungroup' : 'group');
+    }
+    return;
+  }
+  if (event.metaKey || event.ctrlKey) return;
+  if (canEdit()) {
+    if (event.key === 'Escape' && selector.cancelGesture()) {
+      event.preventDefault();
+      return;
+    }
+    if (event.target === canvas && selector.indices.size && handleObjectKey(event)) return;
+    if (event.target instanceof Node && pane.contains(event.target)) {
+      if (selector.indices.size && event.key !== 'Enter') handleObjectKey(event);
+      return;
+    }
+  }
+  let index: number | undefined;
+  if (['ArrowRight', 'ArrowDown', 'PageDown'].includes(event.key)) index = adjacentPage(page, 1);
+  else if (['ArrowLeft', 'ArrowUp', 'PageUp'].includes(event.key)) index = adjacentPage(page, -1);
+  else if (event.key === 'Home') index = adjacentPage(-1, 1);
+  else if (event.key === 'End') index = adjacentPage(deck.slides.length, -1);
+  else return;
+  event.preventDefault();
+  if (index === undefined || index === page) return;
+  selectPage(index, true);
+  if (event.target instanceof Node && thumbnails.contains(event.target)) thumbButtons[index]?.focus({ preventScroll: true });
+});
+
+const dropOverlay = byId('drop-overlay');
+const isFileDrag = (event: DragEvent) => event.dataTransfer?.types.includes('Files');
+window.addEventListener('dragenter', (event) => {
+  if (!isFileDrag(event)) return;
+  event.preventDefault();
+  dragDepth++;
+  dropOverlay.hidden = false;
+});
+window.addEventListener('dragover', (event) => {
+  if (!isFileDrag(event)) return;
+  event.preventDefault();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+});
+window.addEventListener('dragleave', () => {
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (!dragDepth) dropOverlay.hidden = true;
+});
+window.addEventListener('drop', (event) => {
+  if (!isFileDrag(event)) return;
+  event.preventDefault();
+  dragDepth = 0;
+  dropOverlay.hidden = true;
+  const dropped = event.dataTransfer?.files[0];
+  if (dropped) openFile(dropped);
+});
+
+new ResizeObserver(schedulePaint).observe(viewport);
+window.addEventListener('resize', schedulePaint);
+drawIcons();
+initializeLanguage(byId('language'), () => {
+  inlineText.finish();
+  if (deck) {
+    populateThumbnails(deck);
+    selectPage(page, true, true, rail.selected);
+  } else syncControls();
+  review.refreshLanguage();
+  search.refreshLanguage();
+  syncRibbonSteps();
+});
+syncControls();
+openBundled('forma.pptx', t('FORMA 空间设计.pptx'));

@@ -1,0 +1,794 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#faf9f7" />
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    <title>OwlOffice Slide · 在线幻灯片</title>
+  </head>
+  <body>
+    <div id="app">
+      <header class="ribbon">
+        <div class="ribbon-title">
+          <div class="file-nav">
+            <button id="file-button" type="button" popovertarget="file-menu" aria-expanded="false" aria-controls="file-menu">文件</button>
+            <div class="ribbon-tabs" id="ribbon-tabs" role="tablist" aria-label="幻灯片功能区">
+              <button id="tab-home" type="button" role="tab" aria-controls="panel-home" aria-selected="true">开始</button>
+              <button id="tab-insert" type="button" role="tab" aria-controls="panel-insert" aria-selected="false" tabindex="-1">插入</button>
+              <button id="tab-design" type="button" role="tab" aria-controls="panel-design" aria-selected="false" tabindex="-1">设计</button>
+              <button id="tab-present" type="button" role="tab" aria-controls="panel-present" aria-selected="false" tabindex="-1">幻灯片放映</button>
+              <button id="tab-review" type="button" role="tab" aria-controls="panel-review" aria-selected="false" tabindex="-1">审阅</button>
+              <button id="tab-view" type="button" role="tab" aria-controls="panel-view" aria-selected="false" tabindex="-1">视图</button>
+              <button id="tab-chart" type="button" role="tab" aria-controls="panel-chart" aria-selected="false" tabindex="-1" hidden>图表设计</button>
+              <button id="tab-table" type="button" role="tab" aria-controls="panel-table" aria-selected="false" tabindex="-1" hidden>表格</button>
+              <button id="tab-format" type="button" role="tab" aria-controls="panel-format" aria-selected="false" tabindex="-1" hidden>对象格式</button>
+            </div>
+          </div>
+          <div class="quick-access" role="group" aria-label="快速访问">
+            <div class="quick-history" role="group" aria-label="编辑历史">
+              <button id="undo" type="button" title="撤销" aria-label="撤销"><span data-icon="undo"></span></button>
+              <button id="redo" type="button" title="重做" aria-label="重做"><span data-icon="redo"></span></button>
+            </div>
+            <div id="master-controls" hidden>
+              <strong>母版编辑</strong>
+              <button type="button" id="apply-master" title="应用母版更改并返回原幻灯片（Esc）">应用并返回</button>
+              <button type="button" id="cancel-master" title="放弃本次母版更改并返回原幻灯片">放弃更改</button>
+            </div>
+            <button id="new-deck" type="button" title="新建空白演示文稿">新建</button>
+            <button id="open" type="button" title="打开演示文稿">打开</button>
+            <button id="download" type="button" title="下载 PPTX">下载</button>
+            <button id="open-example" type="button" title="打开示例演示文稿">示例</button>
+            <button id="language" type="button" title="切换到英文" lang="en">English</button>
+          </div>
+          <div class="ribbon-caption" id="filename">未命名演示文稿</div>
+        </div>
+        <button id="ribbon-back" class="ribbon-step" data-text-tools type="button" aria-label="向左查看工具" title="向左查看工具" hidden></button>
+        <div class="ribbon-panel" id="panel-home" role="tabpanel" aria-labelledby="tab-home">
+          <section class="ribbon-group" role="group" aria-label="剪贴板" data-text-tools>
+            <div class="ribbon-group-body">
+              <button id="paste-text" class="ribbon-large" type="button" title="粘贴"><span data-icon="paste"></span><span>粘贴</span></button>
+              <div class="ribbon-group-body ribbon-stack">
+                <button id="cut-text" type="button" title="剪切"><span data-icon="cut"></span><span class="compact-label">剪切</span></button>
+                <button id="copy-text" type="button" title="复制"><span data-icon="copy"></span><span class="compact-label">复制</span></button>
+                <button id="format-painter" type="button" title="文字格式刷，双击可连续使用" aria-pressed="false"><span data-icon="brush"></span><span class="compact-label">格式刷</span></button>
+              </div>
+            </div>
+          </section>
+          <section class="ribbon-group" role="group" aria-label="幻灯片">
+            <div class="ribbon-group-body">
+              <div class="slide-split">
+                <button id="add-slide" class="ribbon-large" type="button" title="新建空白幻灯片"><span data-icon="add-slide"></span><span>新建幻灯片</span></button>
+                <button id="add-layout" type="button" title="按版式新建幻灯片" aria-label="按版式新建幻灯片" popovertarget="layout-gallery" aria-controls="layout-gallery" aria-expanded="false"><span class="ribbon-caret"></span></button>
+              </div>
+              <div class="ribbon-group-body ribbon-stack">
+                <button id="change-layout" type="button" title="更改当前幻灯片版式" popovertarget="layout-gallery" aria-controls="layout-gallery" aria-expanded="false"><span data-icon="slide-layout"></span>版式 <span class="ribbon-caret"></span></button>
+                <button id="reset-layout" type="button" title="恢复版式中的占位符和位置"><span data-icon="reset-layout"></span>重置</button>
+                <button type="button" id="sections" popovertarget="section-menu" aria-controls="section-menu" aria-expanded="false"><span data-icon="section"></span>节 <span class="ribbon-caret"></span></button>
+              </div>
+              <div class="ribbon-group-body ribbon-stack">
+                <button id="duplicate-current-slide" type="button"><span data-icon="copy"></span><span class="slide-command"><span class="zh-only">复制<span class="slide-suffix">幻灯片</span></span><span class="en-only">Duplicate</span></span></button>
+                <button id="delete-slide" type="button"><span data-icon="delete-slide"></span><span class="slide-command">删除<span class="slide-suffix zh-only">幻灯片</span></span></button>
+              </div>
+            </div>
+          </section>
+          <section class="ribbon-group ribbon-format" role="group" aria-label="字体" data-text-tools>
+            <div class="ribbon-group-body ribbon-format-row">
+              <select id="font-family" aria-label="字体" title="字体"><option value="" disabled>字体</option></select>
+              <select id="font-size" aria-label="字号（点）" title="字号（点）"><option value="" disabled>字号</option></select>
+              <button type="button" data-size-step="1" title="增大字号" aria-label="增大字号"><span aria-hidden="true">A</span><span data-icon="size-up"></span></button>
+              <button type="button" data-size-step="-1" title="减小字号" aria-label="减小字号"><span aria-hidden="true">A</span><span data-icon="size-down"></span></button>
+              <span class="ribbon-divider" aria-hidden="true"></span>
+              <button id="clear-format" type="button" title="清除文字格式，恢复段落默认样式" aria-label="清除文字格式"><span data-icon="clear-format"></span></button>
+            </div>
+            <div class="ribbon-group-body ribbon-format-row">
+              <button type="button" data-font-toggle="bold" class="format-bold" title="加粗" aria-label="加粗" aria-pressed="false">B</button>
+              <button type="button" data-font-toggle="italic" class="format-italic" title="倾斜" aria-label="倾斜" aria-pressed="false">I</button>
+              <button type="button" data-font-toggle="underline" class="format-underline" title="下划线" aria-label="下划线" aria-pressed="false">U</button>
+              <button type="button" data-font-toggle="strike" class="format-strike" title="删除线" aria-label="删除线" aria-pressed="false">S</button>
+              <span class="ribbon-divider" aria-hidden="true"></span>
+              <button type="button" data-baseline="0.3" title="上标" aria-label="上标" aria-pressed="false">x<sup>2</sup></button>
+              <button type="button" data-baseline="-0.25" title="下标" aria-label="下标" aria-pressed="false">x<sub>2</sub></button>
+              <span class="ribbon-divider" aria-hidden="true"></span>
+              <button id="highlight" type="button" popovertarget="highlight-menu" aria-expanded="false" aria-controls="highlight-menu" title="文本突出显示颜色" aria-label="文本突出显示颜色">
+                <span class="font-color-icon" aria-hidden="true"><span data-icon="marker"></span><i id="highlight-swatch"></i></span><span class="font-color-arrow" aria-hidden="true"></span>
+              </button>
+              <div id="highlight-menu" class="home-popover" popover role="group" aria-label="文本突出显示颜色">
+                <div class="shape-paint-grid"></div>
+                <button type="button" class="shape-paint-clear">无颜色</button>
+              </div>
+              <button id="font-color" class="font-color" type="button" popovertarget="font-color-palette" aria-expanded="false" aria-controls="font-color-palette" title="字体颜色" aria-label="字体颜色">
+                <span class="font-color-icon" aria-hidden="true">A<i id="font-color-swatch"></i></span><span class="font-color-arrow" aria-hidden="true"></span>
+              </button>
+              <div id="font-color-palette" class="font-color-palette" popover role="group" aria-label="字体颜色">
+                <button type="button" class="font-color-auto" aria-pressed="false" data-font-auto>自动</button>
+                <div class="font-color-label" id="font-theme-label">主题颜色</div>
+                <div class="font-color-grid" data-font-theme role="group" aria-labelledby="font-theme-label"></div>
+                <div class="font-color-label" id="font-standard-label">标准色</div>
+                <div class="font-color-grid" data-font-standard role="group" aria-labelledby="font-standard-label"></div>
+                <hr />
+                <button type="button" class="font-color-more" data-font-custom><span data-icon="palette"></span>更多颜色…</button>
+              </div>
+            </div>
+          </section>
+          <section class="ribbon-group ribbon-format" role="group" aria-label="段落" data-text-tools>
+            <div class="ribbon-group-body ribbon-format-row">
+              <button type="button" data-list="bullet" title="项目符号" aria-label="项目符号" aria-pressed="false"><span data-icon="bullets"></span></button>
+              <button type="button" data-list="number" title="编号" aria-label="编号" aria-pressed="false"><span data-icon="numbering"></span></button>
+              <span class="ribbon-divider" aria-hidden="true"></span>
+              <button type="button" data-indent="-1" title="减少列表级别" aria-label="减少列表级别"><span data-icon="outdent"></span></button>
+              <button type="button" data-indent="1" title="增加列表级别" aria-label="增加列表级别"><span data-icon="indent"></span></button>
+              <span class="ribbon-divider" aria-hidden="true"></span>
+              <span class="line-spacing-icon" data-icon="line-spacing" aria-hidden="true"></span>
+              <select id="line-spacing" title="行距" aria-label="行距">
+                <option value="">行距</option><option value="1">1.0</option><option value="1.15">1.15</option>
+                <option value="1.5">1.5</option><option value="2">2.0</option><option value="2.5">2.5</option><option value="3">3.0</option>
+              </select>
+              <button id="text-direction" type="button" title="文字方向" aria-label="文字方向" popovertarget="direction-menu" aria-controls="direction-menu" aria-expanded="false"><span data-icon="text-direction"></span><span class="ribbon-caret"></span></button>
+            </div>
+            <div class="ribbon-group-body ribbon-format-row">
+              <button type="button" data-align="left" aria-pressed="false" title="左对齐" aria-label="左对齐"><span data-icon="align-left"></span></button>
+              <button type="button" data-align="center" aria-pressed="false" title="居中" aria-label="居中"><span data-icon="align-center"></span></button>
+              <button type="button" data-align="right" aria-pressed="false" title="右对齐" aria-label="右对齐"><span data-icon="align-right"></span></button>
+              <button type="button" data-align="justify" aria-pressed="false" title="两端对齐" aria-label="两端对齐"><span data-icon="align-justify"></span></button>
+              <span class="ribbon-divider" aria-hidden="true"></span>
+              <button id="paragraph-spacing" type="button" title="段前和段后间距" aria-label="段落间距" popovertarget="spacing-menu" aria-controls="spacing-menu" aria-expanded="false"><span data-icon="paragraph-spacing"></span><span class="ribbon-caret"></span></button>
+              <button id="vertical-align" type="button" title="垂直对齐文本" aria-label="垂直对齐文本" popovertarget="vertical-menu" aria-controls="vertical-menu" aria-expanded="false"><span data-icon="text-middle"></span><span class="ribbon-caret"></span></button>
+              <button id="text-columns" type="button" title="文本分栏" aria-label="文本分栏" popovertarget="columns-menu" aria-controls="columns-menu" aria-expanded="false"><span data-icon="columns"></span><span class="ribbon-caret"></span></button>
+            </div>
+          </section>
+          <section class="ribbon-group" role="group" aria-label="插入对象">
+            <div class="ribbon-group-body home-object-buttons">
+              <button id="home-insert-picture" class="ribbon-large" type="button"><span data-icon="picture"></span><span>图片</span></button>
+              <button id="home-insert-shape" class="ribbon-large" type="button" popovertarget="shape-gallery" aria-expanded="false" aria-controls="shape-gallery"><span data-icon="shapes"></span><span>形状 <span class="ribbon-caret" aria-hidden="true"></span></span></button>
+              <button id="home-insert-text" class="ribbon-large" type="button"><span data-icon="text"></span><span>文本框</span></button>
+            </div>
+          </section>
+          <section class="ribbon-group" role="group" aria-label="绘图与排列">
+            <div class="ribbon-group-body home-object-buttons">
+              <div class="ribbon-group-body ribbon-stack">
+                <button id="arrange-toggle" type="button" popovertarget="arrange-menu" aria-expanded="false" aria-controls="arrange-menu"><span data-icon="stack"></span><span>排列 <span class="ribbon-caret" aria-hidden="true"></span></span></button>
+                <button id="alignment-toggle" type="button" popovertarget="alignment-menu" aria-expanded="false" aria-controls="alignment-menu"><span data-icon="object-align"></span>对齐 <span class="ribbon-caret" aria-hidden="true"></span></button>
+              </div>
+              <button id="shape-styles-toggle" class="ribbon-large" type="button" popovertarget="shape-style-menu" aria-expanded="false" aria-controls="shape-style-menu"><span data-icon="shape-style"></span><span>快速样式 <span class="ribbon-caret" aria-hidden="true"></span></span></button>
+              <div class="ribbon-group-body ribbon-stack">
+                <button id="shape-fill-toggle" type="button" popovertarget="shape-fill-menu" aria-expanded="false" aria-controls="shape-fill-menu"><span data-icon="shape-fill"></span><span><span class="shape-prefix">形状</span>填充</span><span class="ribbon-caret" aria-hidden="true"></span></button>
+                <button id="shape-outline-toggle" type="button" popovertarget="shape-outline-menu" aria-expanded="false" aria-controls="shape-outline-menu"><span data-icon="shape-outline"></span><span><span class="shape-prefix">形状</span>轮廓</span><span class="ribbon-caret" aria-hidden="true"></span></button>
+              </div>
+            </div>
+          </section>
+          <section class="ribbon-group" role="group" aria-label="查找和替换">
+            <div class="ribbon-group-body ribbon-stack">
+              <button type="button" id="find" title="查找 (Ctrl/⌘ + F)" aria-controls="search-pane"><span data-icon="find"></span><span class="compact-label">查找</span></button>
+              <button type="button" id="replace" title="替换 (Ctrl + H)" aria-controls="search-pane"><span data-icon="replace"></span><span class="compact-label">替换</span></button>
+            </div>
+          </section>
+        </div>
+        <div class="ribbon-panel" id="panel-insert" role="tabpanel" aria-labelledby="tab-insert" hidden>
+          <section class="ribbon-group" role="group" aria-label="图像与形状">
+            <div class="ribbon-group-body">
+              <button id="insert-table" class="ribbon-large" type="button" popovertarget="table-menu" aria-expanded="false" aria-controls="table-menu"><span data-icon="table"></span><span>表格 <span class="ribbon-caret"></span></span></button>
+              <button id="insert-chart" class="ribbon-large" type="button"><span data-icon="chart-bar"></span><span>图表</span></button>
+              <button id="insert-picture" class="ribbon-large" type="button"><span data-icon="picture"></span><span>图片</span></button>
+              <button id="insert-connector" class="ribbon-large" type="button" popovertarget="connector-menu" aria-controls="connector-menu" aria-expanded="false" title="选中两个对象后插入连接线，或拖动端点吸附"><span data-icon="connector"></span><span>连接线 <span class="ribbon-caret"></span></span></button>
+              <button id="insert-shape" class="ribbon-large" type="button" popovertarget="shape-gallery" aria-expanded="false" aria-controls="shape-gallery"><span data-icon="shapes"></span><span>形状 <span class="ribbon-caret" aria-hidden="true"></span></span></button>
+            </div>
+          </section>
+          <section class="ribbon-group" role="group" aria-label="文本">
+            <div class="ribbon-group-body">
+              <button id="insert-text" class="ribbon-large" type="button"><span data-icon="text"></span><span>文本框</span></button>
+            </div>
+          </section>
+        </div>
+        <div class="ribbon-panel" id="panel-design" role="tabpanel" aria-labelledby="tab-design" hidden>
+          <section class="ribbon-group" role="group" aria-label="版式">
+            <div class="ribbon-group-body">
+              <button id="design-layout" type="button" class="ribbon-large" popovertarget="layout-gallery" aria-controls="layout-gallery" aria-expanded="false"><span data-icon="slide-layout"></span><span>版式 <span class="ribbon-caret"></span></span></button>
+              <button type="button" class="ribbon-large" data-edit-master title="编辑当前母版的公共图形与背景"><span data-icon="slide-layout"></span><span class="master-action">幻灯片母版</span></button>
+              <div class="design-current"><span id="master-name"></span><strong id="layout-name"></strong></div>
+              <div id="master-scope" hidden>
+                <strong id="master-summary"></strong>
+                <label title="关闭母版视图时，移除关联页及其所用版式的独立背景。其他母版不受影响。">
+                  <input type="checkbox" id="follow-master">清除页面和版式背景，跟随母版
+                </label>
+                <span id="master-hint" role="status"></span>
+              </div>
+            </div>
+          </section>
+          <section class="ribbon-group" role="group" aria-label="整篇主题">
+            <div class="ribbon-group-body" id="theme-options"></div>
+          </section>
+          <section class="ribbon-group" role="group" aria-label="背景">
+            <div class="ribbon-group-body">
+              <div id="background-colors" role="group" aria-label="背景主题色"></div>
+              <button id="gradient-bg" type="button" class="ribbon-large" popovertarget="gradient-editor" aria-controls="gradient-editor" aria-expanded="false"><span id="gradient-chip"></span>渐变背景</button>
+              <label class="background-custom"><input type="color" id="background-color" aria-label="自定义背景色" />自定义背景</label>
+              <div class="ribbon-group-body ribbon-stack">
+                <button id="restore-background" type="button"><span data-icon="undo"></span><span id="reset-background-label">恢复版式背景</span></button>
+                <button id="apply-background" type="button" title="将当前纯色或线性渐变背景应用到所有幻灯片"><span data-icon="stack"></span>应用到全部</button>
+              </div>
+              <div class="ribbon-options"><label><input id="hide-master" type="checkbox" />隐藏母版图形</label></div>
+            </div>
+          </section>
+        </div>
+        <div class="ribbon-panel" id="panel-chart" role="tabpanel" aria-labelledby="tab-chart" hidden>
+          <section class="ribbon-group" aria-label="图表数据">
+            <div class="ribbon-group-body">
+              <button type="button" id="chart-data" class="ribbon-large" aria-expanded="false" aria-controls="chart-pane"><span data-icon="table"></span>编辑数据</button>
+              <button type="button" id="chart-transpose" class="ribbon-large"><span data-icon="transpose"></span>切换行列</button>
+            </div>
+          </section>
+          <section class="ribbon-group" aria-label="图表类型">
+            <div class="ribbon-group-body">
+              <button class="ribbon-large" data-chart-type="bar" type="button"><span data-icon="chart-bar"></span>柱形图</button>
+              <button class="ribbon-large" data-chart-type="horizontal" type="button"><span data-icon="chart-horizontal"></span>条形图</button>
+              <button class="ribbon-large" data-chart-type="line" type="button"><span data-icon="chart-line"></span>折线图</button>
+              <button class="ribbon-large" data-chart-type="pie" type="button"><span data-icon="chart-pie"></span>饼图</button>
+              <button class="ribbon-large" data-chart-type="doughnut" type="button"><span data-icon="chart-ring"></span>圆环图</button>
+            </div>
+          </section>
+          <section class="ribbon-group" aria-label="图表元素">
+            <div class="ribbon-group-body ribbon-stack">
+              <label>标题 <input id="chart-title" type="text" placeholder="无标题" maxlength="256"></label>
+              <label>图例 <select id="chart-legend">
+                <option value="">无</option><option value="b">底部</option><option value="t">顶部</option>
+                <option value="l">左侧</option><option value="r">右侧</option><option value="tr">右上角</option>
+              </select></label>
+            </div>
+          </section>
+          <section class="ribbon-group" aria-label="图表布局">
+            <div class="ribbon-group-body ribbon-stack">
+              <select id="chart-group" aria-label="系列布局">
+                <option value="clustered">普通</option><option value="stacked">堆积</option><option value="percentStacked">百分比堆积</option>
+              </select>
+              <label><input id="chart-gridlines" type="checkbox">主要网格线</label>
+            </div>
+          </section>
+          <section class="ribbon-group" aria-label="数据标签">
+            <label class="ribbon-group-body ribbon-stack">数据标签
+              <select id="chart-labels">
+                <option value="">无</option><option value="value">数值</option><option value="category">类别名称</option>
+                <option value="percent" id="chart-percent">百分比</option>
+              </select>
+            </label>
+          </section>
+          <section class="ribbon-group" aria-label="更改颜色">
+            <div class="ribbon-group-body" id="chart-palettes"></div>
+          </section>
+          <span role="status" id="chart-message"></span>
+        </div>
+        <div class="ribbon-panel" id="panel-table" role="tabpanel" aria-labelledby="tab-table" hidden>
+          <section class="ribbon-group" role="group" aria-label="选择表格区域">
+            <div class="ribbon-group-body">
+              <div class="ribbon-group-body ribbon-stack">
+                <button type="button" data-table-select="row"><span data-icon="row"></span>选择行</button>
+                <button type="button" data-table-select="column"><span data-icon="column"></span>选择列</button>
+              </div>
+              <button type="button" class="ribbon-large" data-table-select="all"><span data-icon="table"></span>全选表格</button>
+            </div>
+          </section>
+          <section class="ribbon-group" role="group" aria-label="插入与删除">
+            <div class="ribbon-group-body">
+              <div class="ribbon-group-body ribbon-stack">
+                <button type="button" data-table-action="row-before"><span data-icon="up"></span>上方插入行</button>
+                <button type="button" data-table-action="row-after"><span data-icon="down"></span>下方插入行</button>
+              </div>
+              <div class="ribbon-group-body ribbon-stack">
+                <button type="button" data-table-action="column-before"><span data-icon="previous"></span>左侧插入列</button>
+                <button type="button" data-table-action="column-after"><span data-icon="next"></span>右侧插入列</button>
+              </div>
+              <div class="ribbon-group-body ribbon-stack">
+                <button type="button" data-table-action="delete-row"><span data-icon="delete-row"></span>删除行</button>
+                <button type="button" data-table-action="delete-column"><span data-icon="delete-column"></span>删除列</button>
+              </div>
+            </div>
+          </section>
+          <section class="ribbon-group" role="group" aria-label="合并与拆分">
+            <div class="ribbon-group-body">
+              <button type="button" class="ribbon-large" data-table-action="merge" title="拖选多个单元格或按住 Shift 点选，再合并"><span data-icon="merge-cells"></span>合并单元格</button>
+              <button type="button" class="ribbon-large" data-table-action="split" title="拆分合并区域，文字保留在左上格"><span data-icon="split-cells"></span>拆分单元格</button>
+            </div>
+          </section>
+          <section class="ribbon-group" role="group" aria-label="单元格大小">
+            <div class="ribbon-group-body">
+              <div class="ribbon-group-body ribbon-stack table-dimensions">
+                <label>行高<input id="table-height" type="number" min="0.01" max="142.24" step="0.01">厘米</label>
+                <label>列宽<input id="table-width" type="number" min="0.01" max="142.24" step="0.01">厘米</label>
+              </div>
+              <div class="ribbon-group-body ribbon-stack">
+                <button id="even-rows" type="button" title="均分所选行的总高度">均分行</button>
+                <button id="even-columns" type="button" title="均分所选列的总宽度">均分列</button>
+              </div>
+            </div>
+          </section>
+          <section class="ribbon-group" role="group" aria-label="单元格底纹">
+            <div class="ribbon-group-body">
+              <div class="ribbon-group-body ribbon-stack">
+                <label class="table-color"><input id="cell-color" aria-label="自定义填充色" type="color" value="#dbeafe">填充颜色</label>
+                <button id="cell-clear" type="button"><span data-icon="close"></span>无填充</button>
+              </div>
+              <div id="cell-swatches" role="group" aria-label="填充色"></div>
+            </div>
+          </section>
+          <section class="ribbon-group" role="group" aria-label="单元格边框">
+            <div class="ribbon-group-body">
+              <div class="ribbon-group-body ribbon-stack">
+                <label class="table-color"><input id="cell-line-color" aria-label="边框颜色" type="color" value="#2b579a">边框颜色</label>
+                <select id="cell-line-width" aria-label="边框粗细">
+                  <option value="0.5">0.5 磅</option><option value="1" selected>1 磅</option><option value="1.5">1.5 磅</option>
+                  <option value="2.25">2.25 磅</option><option value="3">3 磅</option><option value="4.5">4.5 磅</option>
+                </select>
+              </div>
+              <div class="ribbon-group-body ribbon-stack">
+                <button type="button" data-cell-border="all"><span data-icon="borders"></span>所有边框</button>
+                <button type="button" data-cell-border="outside"><span data-icon="rect"></span>外侧框线</button>
+              </div>
+              <div class="ribbon-group-body ribbon-stack">
+                <button type="button" data-cell-border="inside"><span data-icon="plus"></span>内部框线</button>
+                <button type="button" data-cell-border="none"><span data-icon="close"></span>无边框</button>
+              </div>
+            </div>
+          </section>
+          <section class="ribbon-group" role="group" aria-label="所选区域">
+            <strong id="cell-range" aria-live="polite"></strong>
+            <span>拖选或按 Shift 点选</span>
+          </section>
+        </div>
+        <div class="ribbon-panel" id="panel-format" role="tabpanel" aria-labelledby="tab-format" hidden>
+          <section id="picture-tools" class="ribbon-group" role="group" aria-label="图片">
+            <div class="ribbon-group-body">
+              <button class="ribbon-large" id="replace-picture" type="button" title="保留图片框，更换为 PNG 或 JPEG"><span data-icon="picture"></span>更换图片</button>
+              <button class="ribbon-large" id="crop-shape" type="button" popovertarget="crop-shapes" aria-expanded="false" aria-controls="crop-shapes"><span data-icon="shapes"></span><span>裁剪为形状 <span class="ribbon-caret"></span></span></button>
+              <button class="ribbon-large" id="crop-picture" type="button"><span data-icon="crop"></span>裁剪</button>
+              <div class="ribbon-group-body ribbon-stack">
+                <button id="crop-fill" type="button" title="居中裁剪，保持图片框大小"><span data-icon="fit"></span>填充</button>
+                <button id="crop-reset" type="button" title="恢复完整图片，保持当前缩放"><span data-icon="undo"></span>重置裁剪</button>
+              </div>
+            </div>
+          </section>
+          <section id="crop-controls" class="ribbon-group" role="group" aria-label="裁剪操作" hidden>
+            <div class="ribbon-group-body">
+              <button id="crop-apply" type="button" class="ribbon-large"><span data-icon="check"></span>完成裁剪</button>
+              <button id="crop-cancel" type="button" class="ribbon-large"><span data-icon="close"></span>取消</button>
+              <div>拖动黑色手柄裁剪，拖动图片调整取景<br>Enter 完成，Esc 取消</div>
+            </div>
+          </section>
+          <section class="ribbon-group" role="group" aria-label="大小与位置">
+            <div class="format-fields">
+              <label>宽度<input type="number" id="format-width" min="0.01" max="142.24" step="0.01" />厘米</label>
+              <label>高度<input type="number" id="format-height" min="0.01" max="142.24" step="0.01" />厘米</label>
+              <label>水平位置<input type="number" id="format-x" step="0.01" min="-500" max="500" />厘米</label>
+              <label>垂直位置<input type="number" id="format-y" step="0.01" min="-500" max="500" />厘米</label>
+              <label>旋转<input type="number" id="format-rotation" step="0.1" min="-3600" max="3600" />度</label>
+              <label><input id="lock-ratio" type="checkbox" />锁定纵横比</label>
+            </div>
+          </section>
+          <section class="ribbon-group" role="group" aria-label="旋转和翻转">
+            <div class="ribbon-group-body">
+              <div class="ribbon-group-body ribbon-stack">
+                <button type="button" data-format-action="rotate-left"><span data-icon="rotate-left"></span>向左旋转 90°</button>
+                <button type="button" data-format-action="rotate-right"><span data-icon="rotate-right"></span>向右旋转 90°</button>
+              </div>
+              <div class="ribbon-group-body ribbon-stack">
+                <button type="button" data-format-action="flip-x"><span data-icon="flip-x"></span>水平翻转</button>
+                <button type="button" data-format-action="flip-y"><span data-icon="flip-y"></span>垂直翻转</button>
+              </div>
+            </div>
+          </section>
+        </div>
+        <div class="ribbon-panel" id="panel-present" role="tabpanel" aria-labelledby="tab-present" hidden>
+          <section class="ribbon-group" role="group" aria-label="开始放映">
+            <div class="ribbon-group-body">
+              <button id="present-start" title="从头开始 (F5)" class="ribbon-large" type="button"><span data-icon="present"></span><span>从头开始</span></button>
+              <button id="present" title="从当前页开始 (Shift+F5)" class="ribbon-large" type="button"><span data-icon="present"></span><span>从当前页开始</span></button>
+            </div>
+          </section>
+        </div>
+        <div class="ribbon-panel" id="panel-review" role="tabpanel" aria-labelledby="tab-review" hidden>
+          <section class="ribbon-group" aria-label="批注">
+            <div class="ribbon-group-body">
+              <button type="button" class="ribbon-large" id="add-comment"><span data-icon="plus"></span>新建批注</button>
+              <button type="button" class="ribbon-large" id="toggle-comments" aria-controls="comment-pane"><span data-icon="comments"></span>显示批注</button>
+              <div class="ribbon-group-body ribbon-stack">
+                <button type="button" id="comment-prev"><span data-icon="previous"></span>上一批注页</button>
+                <button type="button" id="comment-next"><span data-icon="next"></span>下一批注页</button>
+              </div>
+            </div>
+          </section>
+          <section class="ribbon-group" aria-label="演讲者备注">
+            <div class="ribbon-group-body"><button type="button" class="ribbon-large" id="toggle-notes" aria-controls="notes-panel"><span data-icon="notes"></span>演讲者备注</button></div>
+          </section>
+        </div>
+        <div class="ribbon-panel" id="panel-view" role="tabpanel" aria-labelledby="tab-view" hidden>
+          <section class="ribbon-group"><div class="ribbon-group-body"><button type="button" class="ribbon-large" data-edit-master title="编辑当前母版的公共图形与背景"><span data-icon="slide-layout"></span><span class="master-action">幻灯片母版</span></button></div></section>
+          <section class="ribbon-group" role="group" aria-label="显示">
+            <div class="ribbon-options"><label><input id="toggle-thumbnails" type="checkbox" checked />缩略图</label>
+              <label title="拖动对象时按住 Alt 临时关闭吸附"><input id="snap-guides" type="checkbox" checked />智能参考线</label></div>
+          </section>
+          <section class="ribbon-group" role="group" aria-label="缩放">
+            <div class="ribbon-group-body">
+              <button id="fit" class="ribbon-large" type="button" aria-pressed="true"><span data-icon="fit"></span><span>适应窗口</span></button>
+              <button id="zoom-reset" class="ribbon-large" type="button" aria-pressed="false"><span data-icon="actual-size"></span><span>100%</span></button>
+            </div>
+          </section>
+        </div>
+        <button id="ribbon-forward" class="ribbon-step" data-text-tools type="button" aria-label="向右查看工具" title="向右查看工具" hidden></button>
+      </header>
+      <section id="file-menu" popover aria-label="文件">
+        <div class="file-pages">
+          <button type="button" id="file-current" aria-controls="file-actions" aria-pressed="true">当前文稿</button>
+          <button type="button" id="file-drafts" aria-controls="draft-view" aria-pressed="false">本地草稿</button>
+        </div>
+        <div id="file-actions">
+          <div class="file-commands">
+            <button type="button" id="file-new"><span data-icon="file"></span>新建</button>
+            <button type="button" id="file-open"><span data-icon="upload"></span>打开</button>
+            <button type="button" id="file-save"><span data-icon="save"></span>保存草稿</button>
+          </div>
+          <div class="auto-save">
+            <label><input type="checkbox" id="auto-save" checked>自动保存到此浏览器</label>
+            <span id="draft-state" role="status"></span>
+          </div>
+          <form id="save-as">
+            <label for="save-name">另存为</label>
+            <div><input id="save-name" type="text" maxlength="180" autocomplete="off" required><span>.pptx</span>
+              <button type="submit" id="save-copy">下载</button>
+            </div>
+          </form>
+          <div class="export-options">
+            <strong>导出</strong>
+            <label><input type="checkbox" id="include-hidden">包含隐藏页</label>
+          </div>
+          <div class="file-commands">
+            <button type="button" data-export="pdf">PDF 文档</button>
+            <button type="button" data-export="png">当前页 PNG</button>
+            <button type="button" data-export="zip">多页 PNG 包</button>
+          </div>
+          <p>导出按放映画面生成，不含备注和批注。PDF 为图片版。当前页 PNG 始终导出所选页面。</p>
+        </div>
+        <div id="draft-view" hidden>
+          <p>草稿仅保存在此浏览器。清除站点数据会删除草稿，请及时下载重要文稿。</p>
+          <div id="draft-list"></div>
+        </div>
+        <div id="file-message" role="status" hidden></div>
+      </section>
+      <dialog id="font-color-dialog" class="font-color-dialog" aria-labelledby="font-color-title" data-text-tools>
+        <form method="dialog">
+          <h2 id="font-color-title">颜色</h2>
+          <div class="font-dialog-tabs" role="tablist" aria-label="颜色选项">
+            <button id="font-color-standard-tab" type="button" role="tab" aria-selected="false" aria-controls="font-color-standard-page">标准</button>
+            <button id="font-color-custom-tab" type="button" role="tab" aria-selected="true" aria-controls="font-color-custom-page">自定义</button>
+          </div>
+          <div id="font-color-standard-page" class="font-dialog-body" role="tabpanel" aria-labelledby="font-color-standard-tab" hidden>
+            <div class="font-dialog-honeycomb" role="group" aria-label="标准颜色"></div>
+          </div>
+          <div id="font-color-custom-page" class="font-dialog-body" role="tabpanel" aria-labelledby="font-color-custom-tab">
+            <div class="font-dialog-sv" aria-hidden="true"><i></i></div>
+            <div class="font-dialog-hue" aria-hidden="true"><i></i></div>
+            <div class="font-dialog-fields">
+              <label>颜色模式 <select id="font-color-model"><option>RGB</option><option>HSL</option></select></label>
+              <label><span data-channel-label>红</span><input type="number" min="0" max="255" step="any" required data-color-channel /></label>
+              <label><span data-channel-label>绿</span><input type="number" min="0" max="255" step="any" required data-color-channel /></label>
+              <label><span data-channel-label>蓝</span><input type="number" min="0" max="255" step="any" required data-color-channel /></label>
+              <label>HEX <input id="font-color-hex" type="text" pattern="#?[0-9A-Fa-f]{6}" placeholder="#000000" spellcheck="false" maxlength="7" required autofocus /></label>
+            </div>
+          </div>
+          <div class="font-dialog-footer">
+            <div class="font-dialog-preview"><span><i data-new-color></i>新增</span><span><i data-current-color></i>当前</span></div>
+            <div class="font-dialog-actions"><button type="submit" value="apply">确定</button><button type="button" data-cancel-color>取消</button></div>
+          </div>
+        </form>
+      </dialog>
+      <div id="connector-menu" class="arrange-menu" popover aria-label="连接线">
+        <button type="button" data-connector="straightConnector1"><span data-icon="straight"></span>直线</button>
+        <button type="button" data-connector="bentConnector3"><span data-icon="elbow"></span>肘形连接符</button>
+        <button type="button" data-connector="curvedConnector3"><span data-icon="curve"></span>曲线连接符</button>
+        <hr>
+        <button type="button" data-connector="straightConnector1" data-arrow><span data-icon="straight-arrow"></span>带箭头直线</button>
+        <button type="button" data-connector="bentConnector3" data-arrow><span data-icon="elbow-arrow"></span>带箭头肘形连接符</button>
+        <button type="button" data-connector="curvedConnector3" data-arrow><span data-icon="curve-arrow"></span>带箭头曲线连接符</button>
+        <small>选中两个对象自动连接，或拖动端点吸附</small>
+      </div>
+      <form class="home-popover" id="table-menu" popover aria-label="插入表格">
+        <strong id="table-title">插入表格</strong>
+        <div id="table-grid"></div>
+        <label>列数<input id="table-columns" type="number" value="3" min="1" max="20" required /></label>
+        <label>行数<input id="table-rows" type="number" value="3" min="1" max="30" required /></label>
+        <button type="submit">插入表格</button>
+      </form>
+      <div id="crop-shapes" class="home-popover shape-gallery" popover aria-label="裁剪为形状"></div>
+      <form id="gradient-editor" class="home-popover" popover aria-label="线性渐变背景">
+        <strong>线性渐变</strong>
+        <div id="gradient-preview"></div>
+        <div id="gradient-presets"></div>
+        <div class="gradient-values">
+          <label>起始色<input type="color" id="gradient-from" /></label>
+          <label>结束色<input type="color" id="gradient-to" /></label>
+          <label>角度 (°)<input type="number" id="gradient-angle" required min="0" max="360" step="any" /></label>
+        </div>
+        <button type="submit">应用渐变</button>
+      </form>
+      <div id="layout-gallery" class="home-popover" popover role="group" aria-labelledby="gallery-title">
+        <strong id="gallery-title"></strong>
+        <div id="layout-options"></div>
+      </div>
+      <form id="spacing-menu" class="home-popover text-measures" popover data-text-tools aria-label="段落间距">
+        <strong>段落间距</strong>
+        <label>段前<input id="space-before" type="number" min="0" max="1584" step="0.01" />磅</label>
+        <label>段后<input id="space-after" type="number" min="0" max="1584" step="0.01" />磅</label>
+        <div><button type="button" data-zero-spacing>移除间距</button><button type="submit">应用</button></div>
+      </form>
+      <div id="direction-menu" class="arrange-menu" popover data-text-tools role="group" aria-label="文字方向">
+        <button type="button" data-direction="horz">横排</button>
+        <button type="button" data-direction="eaVert">竖排</button>
+        <button type="button" data-direction="vert">所有文字旋转 90°</button>
+        <button type="button" data-direction="vert270">所有文字旋转 270°</button>
+      </div>
+      <div id="vertical-menu" class="arrange-menu" popover data-text-tools role="group" aria-label="垂直对齐文本">
+        <button type="button" data-anchor="t" aria-pressed="false"><span data-icon="text-top"></span>顶端对齐</button>
+        <button type="button" data-anchor="ctr" aria-pressed="false"><span data-icon="text-middle"></span>垂直居中</button>
+        <button type="button" data-anchor="b" aria-pressed="false"><span data-icon="text-bottom"></span>底端对齐</button>
+      </div>
+      <form id="columns-menu" class="home-popover text-measures" popover data-text-tools aria-label="文本分栏">
+        <strong>文本分栏</strong>
+        <div class="column-options">
+          <button type="button" data-columns="1" aria-pressed="false">一栏</button>
+          <button type="button" data-columns="2" aria-pressed="false">两栏</button>
+          <button type="button" data-columns="3" aria-pressed="false">三栏</button>
+        </div>
+        <label>栏数<input id="column-count" type="number" min="1" max="16" step="1" />栏</label>
+        <label>栏间距<input id="column-gap" type="number" min="0" max="1584" step="0.01" />磅</label>
+        <div><button type="submit">应用</button></div>
+      </form>
+      <div id="alignment-menu" class="arrange-menu" popover aria-label="对齐对象">
+        <button type="button" data-alignment="left"><span data-icon="object-align"></span>左对齐</button>
+        <button type="button" data-alignment="center"><span data-icon="object-center"></span>水平居中</button>
+        <button type="button" data-alignment="right"><span data-icon="object-right"></span>右对齐</button>
+        <button type="button" data-alignment="top"><span data-icon="object-top"></span>顶端对齐</button>
+        <button type="button" data-alignment="middle"><span data-icon="object-middle"></span>垂直居中</button>
+        <button type="button" data-alignment="bottom"><span data-icon="object-bottom"></span>底端对齐</button>
+        <hr />
+        <button type="button" data-alignment="horizontal"><span data-icon="space-x"></span>横向分布</button>
+        <button type="button" data-alignment="vertical"><span data-icon="space-y"></span>纵向分布</button>
+        <hr />
+        <button type="button" data-reference="slide" aria-pressed="false">对齐幻灯片</button>
+        <button type="button" data-reference="selection" aria-pressed="true">对齐所选对象</button>
+      </div>
+      <div id="section-menu" class="arrange-menu" popover aria-label="节">
+        <button type="button" role="menuitem" data-section-action="add-section" tabindex="-1"><span data-icon="section"></span>添加节</button>
+              <button type="button" role="menuitem" data-section-action="rename-section" tabindex="-1"><span data-icon="text"></span>重命名节</button>
+              <button type="button" role="menuitem" data-section-action="remove-section" tabindex="-1"><span data-icon="minus"></span>删除节并保留幻灯片</button>
+              <button type="button" role="menuitem" data-section-action="remove-sections" tabindex="-1"><span data-icon="stack"></span>删除所有节并保留幻灯片</button>
+      </div>
+      <div id="arrange-menu" class="arrange-menu" popover aria-label="排列对象">
+        <button type="button" data-arrange="forward">上移一层</button>
+        <button type="button" data-arrange="front">置于顶层</button>
+        <button type="button" data-arrange="backward">下移一层</button>
+        <button type="button" data-arrange="back">置于底层</button>
+        <hr />
+        <button type="button" data-arrange="group" aria-keyshortcuts="Control+G Meta+G">组合</button>
+        <button type="button" data-arrange="ungroup" aria-keyshortcuts="Control+Shift+G Meta+Shift+G">取消组合</button>
+        <hr />
+        <button id="rotate-left" type="button"><span data-icon="rotate-left"></span>向左旋转 90°</button>
+        <button id="rotate-right" type="button"><span data-icon="rotate-right"></span>向右旋转 90°</button>
+        <button type="button" data-format-action="flip-x"><span data-icon="flip-x"></span>水平翻转</button>
+        <button type="button" data-format-action="flip-y"><span data-icon="flip-y"></span>垂直翻转</button>
+        <button type="button" data-format-action="format"><span data-icon="actual-size"></span>大小和位置</button>
+        <button id="edit-text" type="button"><span data-icon="text"></span>编辑文字</button>
+        <button id="delete-object" type="button"><span data-icon="close"></span>删除对象</button>
+        <button id="toggle-selection-pane" type="button" aria-controls="selection-pane" aria-expanded="false"><span data-icon="selection"></span>选择窗格</button>
+      </div>
+      <div id="shape-gallery" class="home-popover shape-gallery" popover aria-label="插入形状">
+      </div>
+      <div id="shape-style-menu" class="home-popover shape-style-menu" popover aria-label="形状快速样式"></div>
+      <div id="shape-fill-menu" class="home-popover shape-paint-menu" popover aria-label="形状填充"></div>
+      <div id="shape-outline-menu" class="home-popover shape-paint-menu" popover aria-label="形状轮廓"></div>
+      <input id="replacement-file" type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" hidden />
+      <input id="picture-file" type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" hidden />
+      <div id="object-menu" class="slide-menu object-menu" popover role="menu" aria-label="对象操作">
+        <div data-object-selection role="group" aria-label="选中的对象">
+          <button type="button" role="menuitem" tabindex="-1" data-object-action="cut"><span data-icon="cut"></span>剪切</button>
+          <button type="button" role="menuitem" tabindex="-1" data-object-action="copy"><span data-icon="copy"></span>复制</button>
+        </div>
+        <button type="button" role="menuitem" tabindex="-1" data-object-action="paste"><span data-icon="paste"></span>粘贴</button>
+        <div data-object-selection role="group" aria-label="编辑与排列">
+          <button type="button" role="menuitem" tabindex="-1" data-object-action="duplicate"><span data-icon="stack"></span>创建副本</button>
+          <hr role="separator" />
+          <button type="button" role="menuitem" tabindex="-1" data-object-action="edit"><span data-icon="text"></span>编辑文字</button>
+          <button type="button" role="menuitem" tabindex="-1" data-object-action="replace"><span data-icon="picture"></span>更换图片</button>
+          <button type="button" role="menuitem" tabindex="-1" data-object-action="crop"><span data-icon="crop"></span>裁剪</button>
+          <button type="button" role="menuitem" tabindex="-1" data-object-action="format"><span data-icon="actual-size"></span>大小和位置</button>
+          <button type="button" role="menuitem" tabindex="-1" data-object-branch="object-layer-menu" aria-haspopup="menu" aria-controls="object-layer-menu" aria-expanded="false"><span data-icon="stack"></span>排列</button>
+          <button type="button" role="menuitem" tabindex="-1" data-object-branch="object-group-menu" aria-haspopup="menu" aria-controls="object-group-menu" aria-expanded="false"><span data-icon="selection"></span>组合</button>
+          <button type="button" role="menuitem" tabindex="-1" data-object-branch="object-rotate-menu" aria-haspopup="menu" aria-controls="object-rotate-menu" aria-expanded="false"><span data-icon="rotate-right"></span>旋转</button>
+          <hr role="separator" />
+          <button type="button" role="menuitem" tabindex="-1" data-object-action="delete"><span data-icon="close"></span>删除对象</button>
+        </div>
+        <div data-empty-slide role="group" aria-label="画布操作">
+          <button type="button" role="menuitem" tabindex="-1" data-object-action="text-box"><span data-icon="text"></span>插入文本框</button>
+          <button type="button" role="menuitem" tabindex="-1" data-object-action="select-all"><span data-icon="selection"></span>全选对象</button>
+        </div>
+        <button type="button" role="menuitem" tabindex="-1" data-object-action="pane"><span data-icon="selection"></span>选择窗格</button>
+        <div id="object-layer-menu" class="slide-menu object-menu-branch" popover="manual" role="menu" aria-label="排列顺序">
+          <button type="button" role="menuitem" tabindex="-1" data-object-action="front"><span data-icon="stack"></span>置于顶层</button>
+          <button type="button" role="menuitem" tabindex="-1" data-object-action="forward"><span data-icon="up"></span>上移一层</button>
+          <button type="button" role="menuitem" tabindex="-1" data-object-action="backward"><span data-icon="down"></span>下移一层</button>
+          <button type="button" role="menuitem" tabindex="-1" data-object-action="back"><span data-icon="stack"></span>置于底层</button>
+        </div>
+        <div id="object-group-menu" class="slide-menu object-menu-branch" popover="manual" role="menu" aria-label="组合操作">
+          <button type="button" role="menuitem" tabindex="-1" data-object-action="group" aria-keyshortcuts="Control+G Meta+G"><span data-icon="stack"></span>组合</button>
+          <button type="button" role="menuitem" tabindex="-1" data-object-action="ungroup" aria-keyshortcuts="Control+Shift+G Meta+Shift+G"><span data-icon="selection"></span>取消组合</button>
+        </div>
+        <div id="object-rotate-menu" class="slide-menu object-menu-branch" popover="manual" role="menu" aria-label="旋转操作">
+          <button type="button" role="menuitem" tabindex="-1" data-object-action="rotate-left"><span data-icon="rotate-left"></span>向左旋转 90°</button>
+          <button type="button" role="menuitem" tabindex="-1" data-object-action="rotate-right"><span data-icon="rotate-right"></span>向右旋转 90°</button>
+          <button type="button" role="menuitem" tabindex="-1" data-object-action="flip-x"><span data-icon="flip-x"></span>水平翻转</button>
+          <button type="button" role="menuitem" tabindex="-1" data-object-action="flip-y"><span data-icon="flip-y"></span>垂直翻转</button>
+        </div>
+      </div>
+      <input id="file" type="file" accept=".ppt,.pptx,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation" hidden />
+      <main class="workspace" id="workspace">
+        <aside class="rail" id="rail" aria-label="幻灯片缩略图">
+          <div class="rail-heading"><span data-icon="stack"></span><h1>幻灯片</h1><span id="total" class="total" aria-label="幻灯片总数">0</span></div>
+          <form id="section-form" hidden>
+            <label for="section-name" id="section-label">节名称</label>
+            <input id="section-name" type="text" maxlength="255" required autocomplete="off" />
+            <button type="submit" title="确认" aria-label="确认"><span data-icon="check"></span></button>
+            <button id="cancel-section" type="button" title="取消" aria-label="取消"><span data-icon="close"></span></button>
+          </form>
+          <div id="thumbnails" class="thumbnails"></div>
+          <div id="slide-menu" class="slide-menu" popover role="menu" aria-label="幻灯片操作">
+            <button type="button" role="menuitem" data-slide-action="add" tabindex="-1"><span data-icon="add-slide"></span>新建幻灯片</button>
+            <button type="button" role="menuitem" data-slide-action="paste" tabindex="-1"><span data-icon="paste"></span>粘贴幻灯片</button>
+            <div class="slide-menu-current" role="group" aria-label="当前幻灯片">
+              <button type="button" role="menuitem" data-slide-action="cut" tabindex="-1"><span data-icon="cut"></span>剪切幻灯片</button>
+              <button type="button" role="menuitem" data-slide-action="copy" tabindex="-1"><span data-icon="copy"></span>复制到文稿剪贴板</button>
+              <button type="button" role="menuitem" data-slide-action="duplicate" tabindex="-1"><span data-icon="stack"></span>复制幻灯片</button>
+              <button type="button" role="menuitem" data-slide-action="delete" tabindex="-1"><span data-icon="delete-slide"></span>删除幻灯片</button>
+              <hr role="separator" />
+              <button type="button" role="menuitem" data-slide-action="up" tabindex="-1"><span data-icon="up"></span>上移一页</button>
+              <button type="button" role="menuitem" data-slide-action="down" tabindex="-1"><span data-icon="down"></span>下移一页</button>
+              <button type="button" role="menuitem" data-slide-action="hide" tabindex="-1"><span data-icon="eye"></span><span id="slide-menu-visibility">隐藏幻灯片</span></button>
+              <hr role="separator" />
+              <button type="button" role="menuitem" data-slide-action="add-section" tabindex="-1"><span data-icon="section"></span>添加节</button>
+              <button type="button" role="menuitem" data-slide-action="rename-section" tabindex="-1"><span data-icon="text"></span>重命名节</button>
+              <button type="button" role="menuitem" data-slide-action="remove-section" tabindex="-1"><span data-icon="minus"></span>删除节并保留幻灯片</button>
+              <button type="button" role="menuitem" data-slide-action="remove-sections" tabindex="-1"><span data-icon="stack"></span>删除所有节并保留幻灯片</button>
+              <hr role="separator" />
+              <button type="button" role="menuitem" data-slide-action="present" tabindex="-1"><span data-icon="present"></span>从此页放映</button>
+            </div>
+          </div>
+        </aside>
+        <section class="stage" id="stage" aria-label="幻灯片画布">
+          <nav id="show-controls" aria-label="放映导航" hidden>
+            <button type="button" id="show-prev" title="上一页 (←)" aria-label="上一页"><span data-icon="previous"></span></button>
+            <select id="show-jump" aria-label="跳转到幻灯片"></select>
+            <button type="button" id="show-next" title="下一页 (→)" aria-label="下一页"><span data-icon="next"></span></button>
+            <button type="button" id="show-black" title="黑屏 (B)">黑屏</button>
+            <button type="button" id="show-white" title="白屏 (W)">白屏</button>
+            <button type="button" id="show-exit" title="结束放映 (Esc)">结束放映</button>
+          </nav>
+          <output id="show-number" hidden></output>
+          <span id="painter-hint" role="status" hidden></span>
+          <span id="aspect" class="aspect" title="幻灯片比例"></span>
+          <div class="stage-viewport" id="viewport">
+            <div class="stage-inner" id="stage-inner">
+              <div class="slide-paper" id="paper" hidden>
+                <canvas id="slide" tabindex="0" aria-label="当前幻灯片"></canvas>
+                <canvas id="text-overlay" class="text-overlay" aria-hidden="true" hidden></canvas>
+                <textarea id="text-input" class="text-input" aria-label="幻灯片对象文字"
+                  autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" tabindex="-1" hidden></textarea>
+                <div id="guide-x" aria-hidden="true" hidden></div>
+                <div id="guide-y" aria-hidden="true" hidden></div>
+                <div id="crop-box" role="group" aria-label="裁剪图片" tabindex="-1" hidden></div>
+                <div id="cell-selection" aria-hidden="true" hidden></div>
+                <div class="selection-overlay" id="object-selection" aria-hidden="true"></div>
+                <div class="selection-marquee" id="selection-marquee" aria-hidden="true" hidden></div>
+                <div class="selection-resize" id="selection-resize" role="group" aria-label="移动、缩放和旋转选区" hidden>
+                  <span class="move-edge move-edge-top" aria-hidden="true" title="拖动移动选区"></span>
+                  <span class="move-edge move-edge-right" aria-hidden="true" title="拖动移动选区"></span>
+                  <span class="move-edge move-edge-bottom" aria-hidden="true" title="拖动移动选区"></span>
+                  <span class="move-edge move-edge-left" aria-hidden="true" title="拖动移动选区"></span>
+                  <button class="rotation-handle" id="rotation-handle" type="button" aria-label="旋转手柄"
+                    title="拖动旋转，按住 Shift 以 15° 为步进"><span data-icon="rotate-right"></span></button>
+                  <span class="rotation-angle" id="rotation-angle" aria-hidden="true" hidden></span>
+                </div>
+              </div>
+            </div>
+            <div class="message" id="loading" role="status"><span class="spinner"></span>正在读取演示文稿…</div>
+            <div class="message empty" id="empty" hidden><span data-icon="file"></span><strong>打开演示文稿</strong><span>请选择一个 .ppt 或 .pptx 文件</span><button class="open-button" id="empty-open" type="button">选择文件</button></div>
+          </div>
+          <section id="notes-panel" aria-label="演讲者备注" hidden>
+            <textarea id="speaker-notes" placeholder="单击此处添加备注" aria-label="演讲者备注"></textarea>
+            <button id="close-notes" type="button" class="icon-button" title="关闭备注" aria-label="关闭备注"><span data-icon="close"></span></button>
+          </section>
+          <div id="draft-hint" hidden>
+            <span></span><button type="button" id="recover-draft">恢复草稿</button>
+            <button type="button" id="dismiss-draft" aria-label="暂不恢复" title="暂不恢复">×</button>
+          </div>
+          <p class="notice" id="notice" role="alert" hidden><span id="notice-text"></span><button id="dismiss" class="icon-button" type="button" title="关闭提示" aria-label="关闭提示"><span data-icon="close"></span></button></p>
+        </section>
+        <aside id="comment-pane" class="selection-pane" aria-labelledby="comments-title" hidden>
+          <div class="selection-pane-header">
+            <h2 id="comments-title">批注</h2>
+            <button id="close-comments" type="button" class="icon-button" title="关闭批注" aria-label="关闭批注"><span data-icon="close"></span></button>
+          </div>
+          <div id="comment-list"></div>
+          <form id="comment-form">
+            <label>作者 <input id="comment-author" maxlength="60" placeholder="作者" autocomplete="off"></label>
+            <textarea id="comment-text" aria-label="批注内容" placeholder="为当前幻灯片添加批注" required></textarea>
+            <div><button type="button" id="comment-cancel">取消</button><button id="comment-submit" type="submit">添加批注</button></div>
+          </form>
+        </aside>
+        <aside id="chart-pane" class="selection-pane" aria-label="图表数据" hidden>
+          <div class="selection-pane-header">
+            <h2>图表数据</h2>
+            <button id="close-chart" class="icon-button" type="button" title="关闭数据表" aria-label="关闭数据表"><span data-icon="close"></span></button>
+          </div>
+          <div class="chart-actions">
+            <button id="chart-add-row" type="button">＋ 类别</button>
+            <button id="chart-add-series" type="button">＋ 系列</button>
+          </div>
+          <div id="chart-sheet"><table aria-label="图表源数据"></table></div>
+          <div id="chart-error" role="alert"></div>
+          <p>在单元格中输入，或从 Excel 粘贴多行数据。空白数值表示缺失。</p>
+          <p id="chart-import-hint" hidden>修改数据会重建内嵌工作簿，公式和额外工作表不会带入新表。仅改样式会保留原工作簿。</p>
+        </aside>
+        <aside id="search-pane" class="selection-pane" aria-label="查找和替换" hidden>
+          <div class="selection-pane-header">
+            <h2>查找和替换</h2>
+            <button id="close-search" class="icon-button" type="button" aria-label="关闭查找"><span data-icon="close"></span></button>
+          </div>
+          <div class="search-options">
+            <div>
+              <input id="find-input" type="search" placeholder="查找内容" aria-label="查找内容" autocomplete="off" />
+              <button id="find-prev" type="button" aria-label="上一处" title="上一处 (Shift + Enter)"><span data-icon="up"></span></button>
+              <button id="find-next" type="button" aria-label="下一处" title="下一处 (Enter)"><span data-icon="down"></span></button>
+            </div>
+            <label><input type="checkbox" id="match-case" />区分大小写</label>
+            <div id="replace-row"><input id="replace-input" type="text" placeholder="替换为" aria-label="替换为" autocomplete="off" /></div>
+            <div id="replace-actions">
+              <button id="replace-one" type="button">替换</button><button id="replace-all" type="button">全部替换</button>
+            </div>
+            <span id="replace-message" role="status"></span>
+            <span id="find-status" role="status"></span>
+          </div>
+          <div id="search-results" aria-label="查找结果"></div>
+        </aside>
+        <aside class="selection-pane" id="selection-pane" aria-labelledby="selection-pane-title" hidden>
+          <div class="selection-pane-header">
+            <h2 id="selection-pane-title">选择窗格</h2>
+            <button id="select-all-objects" type="button" title="选择当前幻灯片上的所有可编辑对象" aria-keyshortcuts="Control+A Meta+A">全选</button>
+            <button id="close-selection-pane" class="icon-button" type="button" aria-label="关闭选择窗格" title="关闭选择窗格"><span data-icon="close"></span></button>
+          </div>
+          <p class="selection-empty" id="selection-empty" hidden>当前幻灯片没有可选择的对象</p>
+          <ul id="selection-list" class="selection-list" aria-label="当前幻灯片对象"></ul>
+        </aside>
+      </main>
+      <footer class="statusbar">
+        <div class="page-controls" role="group" aria-label="幻灯片导航">
+          <button id="previous" class="icon-button" type="button" title="上一页" aria-label="上一页"><span data-icon="previous"></span></button>
+          <span class="page-status"><span id="page-status" aria-live="polite">幻灯片 —</span></span>
+          <button id="next" class="icon-button" type="button" title="下一页" aria-label="下一页"><span data-icon="next"></span></button>
+        </div>
+        <span class="status-divider"></span><span class="document-mode"><span data-icon="eye"></span><span id="edit-status" aria-live="polite">只读浏览</span></span>
+        <span class="selection-status" id="selection-status" role="status"></span>
+        <span id="omitted" class="omitted" hidden></span>
+        <div id="review-status">
+          <button type="button" id="status-notes" aria-controls="notes-panel" title="演讲者备注"><span data-icon="notes"></span>备注</button>
+          <button type="button" id="status-comments" aria-controls="comment-pane" title="批注"><span data-icon="comments"></span>批注<span id="comment-count"></span></button>
+        </div>
+        <div class="zoom">
+          <button class="icon-button" id="present-footer" type="button" title="从当前页放映 (Shift+F5)" aria-label="从当前页放映" aria-keyshortcuts="Shift+F5"><span data-icon="present"></span></button>
+          <button class="icon-button" id="zoom-out" type="button" title="缩小" aria-label="缩小"><span data-icon="minus"></span></button>
+          <input id="zoom" type="range" min="25" max="200" step="1" value="100" aria-label="缩放比例" />
+          <button class="icon-button" id="zoom-in" type="button" title="放大" aria-label="放大"><span data-icon="plus"></span></button>
+          <output id="zoom-label" for="zoom">—</output>
+          <button class="icon-button fit-icon" id="fit-footer" type="button" title="适应窗口" aria-label="适应窗口"><span data-icon="fit"></span></button>
+        </div>
+      </footer>
+      <div id="drop-overlay" class="drop-overlay" hidden><div><span data-icon="upload"></span><strong>松开以打开演示文稿</strong><span>支持 .ppt 和 .pptx 文件</span></div></div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
