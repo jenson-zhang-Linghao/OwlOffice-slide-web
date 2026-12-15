@@ -501,3 +501,43 @@
 :is(#panel-review,#panel-present) .ribbon-group { justify-content: center; }
 :is(#panel-review,#panel-present) .ribbon-large { height: 62px; gap: 6px; }
 :is(#panel-review,#panel-present) .ribbon-large canvas { width: 26px; height: 26px; }
+
+/* Browse keeps navigation, search, and presentation controls available. */
+#browse-mode, #browse-tools, #browse-tools button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+:is(#browse-mode, #browse-tools) canvas { width: 15px; height: 15px; }
+#browse-mode { border-inline-end: 1px solid #ffffff43; margin-right: 3px; }
+#exit-browse { color: #224e90; background: #fff; border-radius: 3px; }
+#exit-browse:hover { background: #e3edfc; }
+#browse-thumbnails[aria-pressed=true] { background: #ffffff26; border-radius: 3px; }
+#app[data-browsing] :is(#ribbon-tabs, .ribbon-panel, .ribbon-step, #browse-mode, .quick-history,
+  #new-deck, #download, #file-new, #file-save, #file-drafts, #save-as, .auto-save, #draft-hint, #review-status),
+#app[data-embedded] :is(#file-drafts, #file-save, .auto-save, #open-example, #draft-hint) { display: none; }
+#app[data-browsing] .ribbon-title { min-height: 36px; }
+#app[data-browsing] .quick-access { margin-left: 0; }
+#app[data-browsing] .ribbon-caption { margin-left: auto; }
+#app[data-browsing] .stage-inner { padding: 16px; }
+#app[data-browsing] .file-commands:has(#file-open) { grid-template-columns: 1fr; }
+#app[data-browsing] #slide { cursor: default; }
+@media (max-width: 720px) {
+  #app[data-browsing] .ribbon-caption, #app[data-browsing] #open-example,
+  #app[data-browsing] #open, #app[data-browsing] #browse-tools [data-icon] { display: none; }
+  #app[data-browsing] .ribbon-title { column-gap: 2px; }
+  #app[data-browsing] .quick-access { flex: 1; justify-content: space-between; }
+  #app[data-browsing] #file-button { padding-inline: 5px; margin-right: 0; }
+  #app[data-browsing] .quick-access button { padding-inline: 4px; }
+}
+@media (max-width: 460px) {
+  .quick-access { gap: 0; }
+  .quick-access > button, #app[data-browsing] .quick-access button { padding-inline: 3px; }
+  #browse-mode [data-icon], #app[data-browsing] #browse-present { display: none; }
+  .quick-history { margin-inline-end: 1px; padding-inline-end: 1px; }
+  .quick-history button { width: 21px; }
+}
+@media (max-width: 370px) {
+  .quick-access > #open-example { display: none; }
+  #app[data-browsing] .quick-access button { font-size: 11px; }
+}

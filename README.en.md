@@ -1,10 +1,46 @@
 # OwlOffice Slide
 
-**[Live Demo](https://jenson-zhang-linghao.github.io/OwlOffice-slide-web/?lang=en)** · [简体中文](README.md) · English
+**[Live Demo](https://jenson-zhang-linghao.github.io/OwlOffice-slide-web/?lang=en)** · [Browse](https://jenson-zhang-linghao.github.io/OwlOffice-slide-web/?mode=browse&lang=en) · [npm](https://www.npmjs.com/package/@owloffice/slide) · [简体中文](README.md) · English
 
 OwlOffice Slide is a browser-based presentation editor. Drop in a PPTX file, edit your slides, present them, and download a new PPTX. The browser handles parsing, rendering, and export locally without a backend.
 
 ![OwlOffice Slide showing the FORMA sample presentation, slide thumbnails and Home ribbon in English](docs/slide-en.png)
+
+## Browse mode
+
+Choose **Browse** to hide editing tools. Navigate with thumbnails or arrow keys, find text, zoom, or start a slide show. Select **Exit Browse** or press Esc to resume editing on the same slide with undo history intact. During a slide show, Esc ends the show first.
+
+- [Browse mode](https://jenson-zhang-linghao.github.io/OwlOffice-slide-web/?mode=browse&lang=en) uses `?mode=browse` and lets the user return to editing.
+- [Read-only interface](https://jenson-zhang-linghao.github.io/OwlOffice-slide-web/?mode=readonly&lang=en) uses `?mode=readonly` and hides the exit button. Image and PDF export remain available. Enforce access permissions in the host application.
+
+## Embed with npm
+
+Install the package in a frontend project that supports ES modules. Give the container a height.
+
+```sh
+npm install @owloffice/slide
+```
+
+```html
+<input id="file" type="file" accept=".ppt,.pptx" />
+<div id="slides" style="height: 75vh"></div>
+```
+
+```js
+import { createSlideViewer } from '@owloffice/slide'
+
+const viewer = createSlideViewer(document.querySelector('#slides'), { locale: 'en' })
+document.querySelector('#file').onchange = async event => {
+  const file = event.target.files[0]
+  if (file) await viewer.open(file)
+}
+```
+
+- `createSlideViewer` starts in locked read-only mode. For editing, import `createSlideEditor` instead. Pass `{ browseMode: true }` to start in temporary browse mode or `{ showBrowseMode: false }` to hide the Browse button.
+- `setBrowseMode(true)` enables temporary browsing. `setReadOnly(true)` locks the interface until the host calls `setReadOnly(false)`. Legacy PPT files always remain read-only.
+- `goToSlide(2)` jumps to the second slide. Read `currentSlide` and `slideCount` for the one-based slide number and total. Use `setLocale('zh-CN')` to switch to Chinese.
+- `await viewer.exportFile()` returns a `File` for the open PPTX. Embedded instances leave draft storage to the host. Call `viewer.destroy()` on unmount.
+- Each instance uses its own same-origin iframe. Styles, scripts, and the blank template are bundled. The host page's content security policy must allow inline scripts and styles.
 
 ## Quick start
 

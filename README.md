@@ -1,10 +1,46 @@
 # OwlOffice Slide
 
-**[在线体验](https://jenson-zhang-linghao.github.io/OwlOffice-slide-web/?lang=zh-CN)** · 简体中文 · [English](README.en.md)
+**[在线体验](https://jenson-zhang-linghao.github.io/OwlOffice-slide-web/?lang=zh-CN)** · [浏览模式](https://jenson-zhang-linghao.github.io/OwlOffice-slide-web/?mode=browse&lang=zh-CN) · [npm](https://www.npmjs.com/package/@owloffice/slide) · 简体中文 · [English](README.en.md)
 
 OwlOffice Slide 是一款在浏览器中运行的幻灯片编辑器。拖入 PPTX 文件即可编辑、放映，再下载为 PPTX。文件解析、渲染和导出都在本机完成，无需后端服务。
 
 ![OwlOffice Slide 中文编辑界面，展示 FORMA 示例文稿、幻灯片缩略图和开始工具栏](docs/slide-zh.png)
+
+## 浏览模式
+
+点击顶部「浏览」收起编辑工具。使用缩略图、方向键、查找、缩放和全屏放映查看文稿。点击「退出浏览」或按 Esc 返回编辑，保留当前页和撤销记录。放映中按 Esc 会先结束放映。
+
+- [直接进入浏览模式](https://jenson-zhang-linghao.github.io/OwlOffice-slide-web/?mode=browse&lang=zh-CN) 使用 `?mode=browse`，允许返回编辑。
+- [只读界面](https://jenson-zhang-linghao.github.io/OwlOffice-slide-web/?mode=readonly&lang=zh-CN) 使用 `?mode=readonly`，隐藏退出入口。浏览模式允许导出图片和 PDF。访问控制应由宿主系统负责。
+
+## npm 接入
+
+在支持 ES 模块的前端项目中安装，页面需要一个有高度的容器。
+
+```sh
+npm install @owloffice/slide
+```
+
+```html
+<input id="file" type="file" accept=".ppt,.pptx" />
+<div id="slides" style="height: 75vh"></div>
+```
+
+```js
+import { createSlideViewer } from '@owloffice/slide'
+
+const viewer = createSlideViewer(document.querySelector('#slides'), { locale: 'zh-CN' })
+document.querySelector('#file').onchange = async event => {
+  const file = event.target.files[0]
+  if (file) await viewer.open(file)
+}
+```
+
+- `createSlideViewer` 默认锁定只读。需要编辑时，改用同一包的 `createSlideEditor`。可传 `{ browseMode: true }` 从浏览状态启动，或传 `{ showBrowseMode: false }` 隐藏浏览按钮。
+- `setBrowseMode(true)` 临时浏览，`setReadOnly(true)` 锁定只读。锁定后只有宿主调用 `setReadOnly(false)` 才能恢复编辑。旧版 PPT 始终只读。
+- `goToSlide(2)` 跳到第 2 张，`currentSlide` 和 `slideCount` 返回当前页码和总页数。`setLocale('en')` 切换英文。
+- `await viewer.exportFile()` 返回当前 PPTX 的 `File`。嵌入版不自动保存草稿，宿主需自行保存。卸载时调用 `viewer.destroy()`。
+- 组件使用独立的同源 iframe，包含样式、脚本和空白模板，可同时挂载多个实例。页面的内容安全策略需允许组件运行内联脚本和样式。
 
 ## 快速开始
 

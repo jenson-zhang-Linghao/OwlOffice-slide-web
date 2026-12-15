@@ -1,3 +1,5 @@
+import type { SlideHost } from './library';
+import { allowsEditing, initialMode } from './browse';
 import { initializeLanguage, onLanguageChange, t } from './i18n';
 import './style.css';
 import './ribbon.css';
@@ -46,6 +48,12 @@ function byId<T extends HTMLElement = HTMLElement>(id: string): T {
   return document.getElementById(id) as T;
 }
 
+const host = (window as Window & { __owlSlide?: SlideHost }).__owlSlide;
+const options = host?.options ?? initialMode(new URLSearchParams(location.search));
+let readOnly = !!options.readOnly;
+let browsing = readOnly || !!options.browseMode;
+const app = byId('app');
+app.toggleAttribute('data-embedded', !!host);
 const file = byId<HTMLInputElement>('file');
 const pictureFile = byId<HTMLInputElement>('picture-file');
 const replacementFile = byId<HTMLInputElement>('replacement-file');
@@ -193,6 +201,7 @@ const review = new ReviewTools({
   save: () => { void download(); },
 });
 const files = new FileMenu({
+  embedded: !!host, browsing: () => browsing,
   deck: () => deck, page: () => page, error: showError, download,
   prepare: () => {
     inlineText.finish();
@@ -319,13 +328,15 @@ function populateThumbnails(doc: Presentation) {
   doc.slides.forEach((slide, index) => {
     const button = document.createElement('button');
     button.className = 'thumbnail';
-    button.draggable = Boolean(editor && doc.slides.length > 1);
+    button.draggable = Boolean(editor && !browsing && doc.slides.length > 1);
     if (button.draggable) button.setAttribute('aria-keyshortcuts', 'Alt+ArrowUp Alt+ArrowDown');
     button.type = 'button';
     const label = slide.hidden ? t("{0}（已隐藏）", slide.name) : slide.name;
     button.setAttribute('aria-label', t("第 {0} 张，{1}", index + 1, label));
-    button.setAttribute('aria-haspopup', 'menu');
-    button.setAttribute('aria-controls', 'slide-menu');
+    if (!browsing) {
+      button.setAttribute('aria-haspopup', 'menu');
+      button.setAttribute('aria-controls', 'slide-menu');
+    }
     button.toggleAttribute('data-slide-hidden', Boolean(slide.hidden));
     button.title = button.draggable ? label + t(' · 拖动排序，或按 Alt + ↑ / ↓ 移动') : label;
     const count = document.createElement('span');
@@ -362,7 +373,7 @@ function syncControls() {
   syncEditorControls();
 }
 
-async function load(source: Promise<ArrayBuffer>, filename: string, draft?: DraftInfo) {
+async function load(source: Promise<ArrayBuffer>, filename: string, draft?: DraftInfo, fromHost = false) {
   const version = ++loadVersion;
   loading = true;
   objectMenu.close();
@@ -399,11 +410,12 @@ async function load(source: Promise<ArrayBuffer>, filename: string, draft?: Draf
     syncControls();
     populateThumbnails(deck);
     selectPage(page, !!draft);
-    if (version === 1) void files.suggestRecovery();
+    if (!host && !browsing && version === 1) void files.suggestRecovery();
   } catch (error) {
     if (version !== loadVersion) return;
     showError(error instanceof Error ? error.message : t('无法打开演示文稿。'));
     byId('empty').hidden = Boolean(deck);
+    if (fromHost) throw error;
   } finally {
     if (version === loadVersion) {
       loading = false;
@@ -417,6 +429,10 @@ async function load(source: Promise<ArrayBuffer>, filename: string, draft?: Draf
 
 function openBundled(name: string, filename: string) {
   if (!confirmReplace()) return;
+  if (host) {
+    if (name === 'blank.pptx') void load(Promise.resolve(new Uint8Array(host.blank()).slice().buffer), filename);
+    return;
+  }
   const example = fetch(import.meta.env.BASE_URL + name).then((response) => {
     if (!response.ok) throw new Error(t('演示文稿暂时无法读取。'));
     return response.arrayBuffer();
@@ -451,7 +467,7 @@ function fitSlide() {
 }
 
 function canEdit() {
-  return Boolean(editor && !loading && document.fullscreenElement !== stage);
+  return allowsEditing(!!editor, browsing, loading, document.fullscreenElement === stage);
 }
 
 function editableSlide() {
@@ -520,7 +536,10 @@ function syncEditorControls() {
     download: enabled && !masterMode && saving !== editor,
     'apply-master': enabled && !!masterMode,
     'cancel-master': enabled && !!masterMode,
-    'new-deck': !masterMode && !updatingDesign,
+    'browse-mode': !!deck && !masterMode && !loading,
+    'browse-find': !!deck && !loading,
+    'browse-present': canPresent,
+    'new-deck': !browsing && !masterMode && !updatingDesign,
     'open-example': !masterMode && !updatingDesign,
     open: !masterMode && !updatingDesign,
     present: canPresent,
@@ -601,7 +620,7 @@ function objectArrangements(slide: EditableSlide | undefined): Record<ArrangeAct
 }
 
 function replaceCurrentSlide(slide: EditableSlide, selection?: ReadonlySet<number>) {
-  if (!editor) return;
+  if (!editor || !canEdit()) return;
   const objects = followConnections(editor.document.slides[page].objects, slide.objects);
   if (objects !== slide.objects) slide = { ...slide, objects };
   editor.replaceSlide(page, slide);
@@ -1090,7 +1109,7 @@ function changeSlides(action: Exclude<SlideAction, 'present'>, index = page) {
 
 function openSlideMenu(x: number, y: number, index: number | undefined) {
   const actions = slideActions(index);
-  if (loading || !Object.values(actions).some(Boolean)) return false;
+  if (browsing || loading || !Object.values(actions).some(Boolean)) return false;
   if (slideMenu.matches(':popover-open')) slideMenu.hidePopover();
   if (index !== undefined) {
     selectPage(index, false, false, rail.targets(index));
@@ -1496,7 +1515,7 @@ byId('undo').addEventListener('click', () => changeHistory(false));
 byId('redo').addEventListener('click', () => changeHistory(true));
 byId('download').addEventListener('click', () => { void download(); });
 window.addEventListener('beforeunload', (event) => {
-  if ((!editor?.dirty && !masterMode?.parent.dirty) || (!masterMode && files.currentSaved)) return;
+  if (host || (!editor?.dirty && !masterMode?.parent.dirty) || (!masterMode && files.currentSaved)) return;
   event.preventDefault();
   event.returnValue = '';
 });
@@ -1523,6 +1542,7 @@ const showThumbnails = byId<HTMLInputElement>('toggle-thumbnails');
 showThumbnails.addEventListener('change', () => {
   if (slideMenu.matches(':popover-open')) slideMenu.hidePopover();
   byId('rail').hidden = !showThumbnails.checked;
+  byId('browse-thumbnails').setAttribute('aria-pressed', String(showThumbnails.checked));
 });
 async function present(fromStart: boolean) {
   if (loading || masterMode) return;
@@ -1625,6 +1645,13 @@ document.addEventListener('keydown', (event) => {
   if (!deck || event.defaultPrevented || event.isComposing ||
       event.target instanceof HTMLSelectElement || event.target instanceof HTMLTextAreaElement) return;
   const input = event.target instanceof HTMLInputElement ? event.target : undefined;
+  if (browsing && !readOnly && event.key === 'Escape' && !document.fullscreenElement &&
+      !document.querySelector(':popover-open, dialog[open]')) {
+    event.preventDefault();
+    if (search.active) search.close();
+    else switchMode(false, false);
+    return;
+  }
   if (masterMode && event.key === 'Escape' && canEdit() && !inlineText.active &&
       (!input || input.type === 'checkbox' || input.id === 'background-color') &&
       !document.querySelector(':popover-open, dialog[open]')) {
@@ -1718,7 +1745,7 @@ window.addEventListener('drop', (event) => {
 new ResizeObserver(schedulePaint).observe(viewport);
 window.addEventListener('resize', schedulePaint);
 drawIcons();
-initializeLanguage(byId('language'), () => {
+const setLocale = initializeLanguage(byId('language'), () => {
   inlineText.finish();
   if (deck) {
     populateThumbnails(deck);
@@ -1727,6 +1754,95 @@ initializeLanguage(byId('language'), () => {
   review.refreshLanguage();
   search.refreshLanguage();
   syncRibbonSteps();
-});
+}, host?.options);
+syncBrowseBar();
 syncControls();
-openBundled('forma.pptx', t('FORMA 空间设计.pptx'));
+if (host) initializeEmbed(host);
+else openBundled('forma.pptx', t('FORMA 空间设计.pptx'));
+
+function syncBrowseBar() {
+  app.toggleAttribute('data-browsing', browsing);
+  byId('browse-mode').hidden = host?.options.showBrowseMode === false;
+  byId('browse-tools').hidden = !browsing;
+  byId('exit-browse').hidden = readOnly;
+  byId('browse-thumbnails').setAttribute('aria-pressed', String(showThumbnails.checked));
+}
+
+function switchMode(browse: boolean, locked: boolean) {
+  const next = locked || browse;
+  if (next === browsing && readOnly === locked) return;
+  if (masterMode || updatingDesign) throw new Error('Close Slide Master before switching modes.');
+  inlineText.finish();
+  crop.finish(true);
+  selector.cancelGesture();
+  selector.clear();
+  objectMenu.close();
+  chartTools.close();
+  review.closeComments();
+  selectionPane.open = false;
+  byId('notes-panel').hidden = true;
+  sectionForm.hidden = true;
+  for (const menu of document.querySelectorAll<HTMLElement>(':popover-open')) menu.hidePopover();
+  readOnly = locked;
+  browsing = next;
+  syncBrowseBar();
+  if (deck) {
+    populateThumbnails(deck);
+    selectPage(page, true);
+  }
+  syncControls();
+  syncRibbonSteps();
+  if (!host) {
+    const url = new URL(location.href);
+    if (browsing) url.searchParams.set('mode', 'browse');
+    else url.searchParams.delete('mode');
+    history.replaceState(history.state, '', url);
+  }
+  if (browsing || byId('browse-mode').hidden) canvas.focus({ preventScroll: true });
+  else byId('browse-mode').focus({ preventScroll: true });
+}
+
+byId('browse-mode').onclick = () => switchMode(true, readOnly);
+byId('exit-browse').onclick = () => switchMode(false, readOnly);
+byId('browse-thumbnails').onclick = () => showThumbnails.click();
+byId('browse-find').onclick = () => openSearch(false);
+byId('browse-present').onclick = () => { void present(false); };
+
+function initializeEmbed(bridge: SlideHost) {
+  byId('loading').hidden = true;
+  byId('empty').hidden = false;
+  stage.setAttribute('aria-busy', 'false');
+  bridge.api = {
+    async open(input) {
+      if (masterMode || updatingDesign) throw new Error('Close Slide Master before opening another presentation.');
+      inlineText.finish();
+      const file = await input;
+      if (!/\.pptx?$/i.test(file.name)) throw new Error(t('请选择 .ppt 或 .pptx 格式的 PowerPoint 文件。'));
+      // A host File belongs to a different window. Give the ZIP reader a local ArrayBuffer.
+      const data = file.arrayBuffer().then(bytes => new Uint8Array(bytes).slice().buffer);
+      await load(data, file.name, undefined, true);
+    },
+    async exportFile() {
+      if (!editor || loading || masterMode) throw new Error('Open a PPTX and close Slide Master before exporting.');
+      inlineText.finish();
+      crop.finish(true);
+      const { document: snapshot, source } = editor;
+      const name = byId('filename').textContent || t('未命名演示文稿.pptx');
+      const { writePptx } = await import('./pptx-write');
+      const blob = await writePptx(snapshot, source);
+      return new File([blob], name, { type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' });
+    },
+    setLocale,
+    setReadOnly: value => switchMode(value, value),
+    setBrowseMode: value => switchMode(value, readOnly),
+    goToSlide(number) {
+      if (!deck || !Number.isInteger(number) || number < 1 || number > deck.slides.length) {
+        throw new RangeError('Slide number out of range.');
+      }
+      selectPage(number - 1, true);
+    },
+    get currentSlide() { return deck ? page + 1 : 0; },
+    get slideCount() { return deck?.slides.length ?? 0; },
+    get isBrowsing() { return browsing; },
+  };
+}

@@ -13,6 +13,8 @@ const recent = 'slide.unsavedDraft';
 
 interface Host {
   deck: () => Presentation | undefined;
+  embedded: boolean;
+  browsing: () => boolean;
   page: () => number;
   prepare: () => void;
   download: (name: string) => Promise<void>;
@@ -43,7 +45,8 @@ export class FileMenu {
   private version = 0;
 
   constructor(private host: Host) {
-    try { this.toggle.checked = localStorage.getItem(preference) !== 'off'; } catch { /* Private browsing. */ }
+    if (host.embedded) this.toggle.checked = false;
+    else try { this.toggle.checked = localStorage.getItem(preference) !== 'off'; } catch { /* Private browsing. */ }
     this.menu.onbeforetoggle = e => {
       if (e.newState !== 'open') return;
       this.host.prepare();
@@ -94,6 +97,7 @@ export class FileMenu {
 
   private dismiss() {
     get('draft-hint').hidden = true;
+    if (this.host.embedded) return;
     try { sessionStorage.removeItem(recent); } catch { /* Drafts remain accessible in the menu. */ }
   }
 
@@ -118,7 +122,7 @@ export class FileMenu {
     this.filename = filename;
     this.session = session;
     this.draft = undefined;
-    if (session) {
+    if (session && !this.host.embedded) {
       const draft = new DraftSession(session, filename, info, this.toggle.checked, () => {
         if (this.draft !== draft) return;
         if (draft.state === 'failed') this.host.error(draft.error);
@@ -164,9 +168,17 @@ export class FileMenu {
     status.textContent = this.busy ? t('正在生成 PPTX…') : !draft || state === 'failed' || state === 'saving' || state === 'saved'
       ? summary : this.session?.dirty ? t('未下载更改') : t('可编辑');
     status.title = draft?.error || (draft?.upToDate ? t('仅保存在此浏览器，未修改原文件。') : '');
-    button('file-save').disabled = !draft || state === 'saving';
-    button('save-copy').disabled = !draft || this.busy;
-    input('save-name').disabled = !draft;
+    const locked = this.host.browsing();
+    if (locked) {
+      status.textContent = t('只读浏览');
+      status.title = '';
+    } else if (this.host.embedded && this.session && !this.busy) {
+      status.textContent = this.session.dirty ? t('未下载更改') : t('可编辑');
+    }
+    button('file-new').disabled = locked;
+    button('file-save').disabled = locked || !draft || state === 'saving';
+    button('save-copy').disabled = locked || !this.session || this.busy;
+    input('save-name').disabled = locked || !this.session;
     for (const b of this.menu.querySelectorAll<HTMLButtonElement>('[data-export]')) {
       b.disabled = this.exporting || !this.host.deck();
     }

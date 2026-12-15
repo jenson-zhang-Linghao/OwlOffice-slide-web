@@ -26,6 +26,13 @@
             </div>
           </div>
           <div class="quick-access" role="group" aria-label="快速访问">
+            <button id="browse-mode" type="button" title="进入浏览模式"><span data-icon="eye"></span>浏览</button>
+            <div id="browse-tools" hidden>
+              <button id="browse-thumbnails" type="button" aria-pressed="true" aria-controls="rail" title="缩略图"><span data-icon="slide-layout"></span>缩略图</button>
+              <button id="browse-find" type="button" title="查找 (Ctrl/⌘ + F)"><span data-icon="find"></span>查找</button>
+              <button id="browse-present" type="button" title="从当前页放映 (Shift+F5)"><span data-icon="present"></span>从当前页放映</button>
+              <button id="exit-browse" type="button" title="退出浏览（Esc）" aria-keyshortcuts="Escape">退出浏览</button>
+            </div>
             <div class="quick-history" role="group" aria-label="编辑历史">
               <button id="undo" type="button" title="撤销" aria-label="撤销"><span data-icon="undo"></span></button>
               <button id="redo" type="button" title="重做" aria-label="重做"><span data-icon="redo"></span></button>

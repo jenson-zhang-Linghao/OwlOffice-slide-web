@@ -34,7 +34,7 @@ function bindLabel(source: string, write: (label: string) => void) {
   onLanguageChange(() => write(source.replace(key, () => t(key as Message))));
 }
 
-export function initializeLanguage(toggle: HTMLButtonElement, refresh: () => void) {
+export function initializeLanguage(toggle: HTMLButtonElement, refresh: () => void, embedded?: { locale?: Language }) {
   // Capture the original shell once, before any presentation or user data is loaded.
   const walker = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -55,14 +55,20 @@ export function initializeLanguage(toggle: HTMLButtonElement, refresh: () => voi
   }
   let saved = null;
   try { saved = localStorage.getItem(preference); } catch { /* Storage may be blocked. */ }
-  apply(chooseLanguage(new URL(location.href).searchParams.get('lang'), saved, navigator.language));
+  apply(embedded ? embedded.locale ?? chooseLanguage(null, null, navigator.language)
+    : chooseLanguage(new URL(location.href).searchParams.get('lang'), saved, navigator.language));
+  function change(locale: Language) {
+    apply(locale);
+    refresh();
+  }
   toggle.onclick = () => {
     const next = language === 'en' ? 'zh-CN' : 'en';
+    if (embedded) return change(next);
     try { localStorage.setItem(preference, next); } catch { /* The switch still works in this tab. */ }
     const url = new URL(location.href);
     url.searchParams.set('lang', next);
     history.replaceState(history.state, '', url);
-    apply(next);
-    refresh();
+    change(next);
   };
+  return change;
 }

@@ -1286,3 +1286,29 @@ test('the English catalog covers the HTML shell and accessible labels', async ()
     if (/\p{Script=Han}/u.test(label)) assert.ok(Object.hasOwn(english, label), label);
   }
 });
+
+test('browse links distinguish temporary browsing from read-only startup', async () => {
+  const { initialMode } = await server.ssrLoadModule('/src/browse.ts');
+  const mode = query => initialMode(new URLSearchParams(query));
+  assert.deepEqual(mode('lang=en'), { readOnly: false, browseMode: false });
+  assert.deepEqual(mode('mode=browse&lang=zh-CN'), { readOnly: false, browseMode: true });
+  assert.deepEqual(mode('mode=readonly'), { readOnly: true, browseMode: true });
+  assert.deepEqual(mode('mode=browse&readonly=true'), mode('mode=readonly'));
+  assert.deepEqual(mode('readonly=0'), mode(''));
+});
+
+test('editing requires a writable deck in normal mode, outside loading and presentation', async () => {
+  const { allowsEditing } = await server.ssrLoadModule('/src/browse.ts');
+  assert.equal(allowsEditing(true, false, false, false), true);
+  assert.equal(allowsEditing(false, false, false, false), false);
+  assert.equal(allowsEditing(true, true, false, false), false);
+  assert.equal(allowsEditing(true, false, true, false), false);
+  assert.equal(allowsEditing(true, false, false, true), false);
+});
+
+test('the editor and viewer can be imported without a DOM and reject detached hosts', async () => {
+  const { createSlideEditor, createSlideViewer } = await server.ssrLoadModule('/src/library.ts');
+  for (const mount of [createSlideEditor, createSlideViewer]) {
+    assert.throws(() => mount({ isConnected: false }), /connected element/);
+  }
+});
