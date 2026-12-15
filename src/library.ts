@@ -12,8 +12,12 @@ export interface SlideOptions {
   showBrowseMode?: boolean;
 }
 
+export type SlideInput = File | Blob | ArrayBuffer | Uint8Array;
+
 export interface SlideEditor {
-  open(file: File | Promise<File>): Promise<void>;
+  /** Detect the format from the file contents. PowerPoint 97–2003 files open read-only. */
+  open(input: SlideInput | Promise<SlideInput>, filename?: string): Promise<void>;
+  readonly format: 'ppt' | 'pptx' | undefined;
   exportFile(): Promise<File>;
   /** Returns false if the file picker was cancelled. */
   save(): Promise<boolean>;
@@ -78,7 +82,8 @@ export function createSlideEditor(container: HTMLElement, options: SlideOptions 
     return host.api;
   }
   return {
-    open: async file => api().open(file),
+    open: async (input, filename) => api().open(input, filename),
+    get format() { return api().format; },
     save: async () => api().save(),
     get dirty() { return api().dirty; },
     exportFile: async () => {

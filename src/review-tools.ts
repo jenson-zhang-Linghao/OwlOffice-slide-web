@@ -98,16 +98,19 @@ export class ReviewTools {
     }
   }
 
-  sync(slides: Slide[] | undefined, page: number, enabled: boolean) {
+  sync(slides: Slide[] | undefined, page: number, enabled: boolean, browsing = false) {
     const slide = slides?.[page];
     const changed = this.page !== page || this.slide?.comments !== slide?.comments || this.slide?.commentsLocked !== slide?.commentsLocked;
     if (changed) this.resetForm();
     this.page = page;
     this.slide = slide;
-    this.notes.disabled = !enabled;
+    const readable = browsing && !!slide;
+    this.notes.disabled = !enabled && !readable;
+    this.notes.readOnly = !enabled;
     const text = slide?.notes ?? '';
     if (this.notes.value !== text) this.notes.value = text;
     for (const id of ['toggle-notes', 'toggle-comments', 'status-notes', 'status-comments']) button(id).disabled = !enabled;
+    button('status-notes').disabled = !enabled && !readable;
     button('add-comment').disabled = !enabled || !!slide?.commentsLocked;
     get('comment-count').textContent = slide?.comments?.length ? String(slide.comments.length) : '';
     get('status-notes').classList.toggle('has-notes', !!text);

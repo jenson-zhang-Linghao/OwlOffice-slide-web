@@ -4,6 +4,7 @@ import { binaryView } from './compound-file';
 // MS-PPT record types, with the MS-ODRAW records embedded in slide drawings.
 export const RecordType = {
   Document: 0x03e8, DocumentAtom: 0x03e9, Slide: 0x03ee, SlideAtom: 0x03ef,
+  Notes: 0x03f0, SlideShowInfo: 0x03f9,
   Environment: 0x03f2, SlidePersist: 0x03f3, MainMaster: 0x03f8,
   DrawingGroup: 0x040b, Drawing: 0x040c, Placeholder: 0x0bc3,
   FontCollection: 0x07d5, ColorScheme: 0x07f0,

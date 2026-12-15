@@ -2,13 +2,19 @@
 
 [简体中文](https://github.com/jenson-zhang-Linghao/OwlOffice-slide-web#readme) · English · [npm](https://www.npmjs.com/package/@owloffice/slide)
 
-OwlOffice Slide is a browser-based presentation editor. Drop in a PPTX file, edit your slides, present them, and download a new PPTX. The browser handles parsing, rendering, and export locally without a backend.
+OwlOffice Slide is a browser-based presentation editor. Open legacy PPT files for viewing or edit, present, and save PPTX files. The browser handles parsing, rendering, and export locally without a backend.
 
 ## Live demo
 
-**[Open editor](https://jenson-zhang-linghao.github.io/OwlOffice-slide-web/?lang=en)** · **[Browse slides](https://jenson-zhang-linghao.github.io/OwlOffice-slide-web/?mode=browse&lang=en)**
+**[Open editor](https://jenson-zhang-linghao.github.io/OwlOffice-slide-web/?lang=en)** · **[Browse slides](https://jenson-zhang-linghao.github.io/OwlOffice-slide-web/?mode=browse&lang=en)** · **[Open a legacy PPT](https://jenson-zhang-linghao.github.io/OwlOffice-slide-web/?sample=ppt&lang=en)**
 
 Click either screenshot to try the five-slide sample, or drop in a local presentation.
+
+### Opening PowerPoint 97–2003 files
+
+Choose **Open** or drop a local `.ppt` file onto the page. The browser reads binary PPT files directly in read-only mode. Search text, present slides, or export images and PDFs. Select **Notes** at the bottom of slides that have speaker notes. Hidden slides remain in the thumbnail pane and are skipped during sequential playback.
+
+Opening a `.pptx` restores the previous editing or viewing mode. Editing legacy PPT, converting it to PPTX, and opening encrypted presentations are unsupported.
 
 ## Product screenshots
 
@@ -46,6 +52,15 @@ document.querySelector('#file').onchange = async event => {
   const file = event.target.files[0]
   if (file) await viewer.open(file)
 }
+```
+
+You can also load a presentation from an API. `open` accepts a `File`, `Blob`, `ArrayBuffer` or `Uint8Array`. The reader detects the format from the contents. The second argument is an optional filename.
+
+```js
+const response = await fetch('/files/report.ppt')
+if (!response.ok) throw new Error('Could not load presentation')
+await viewer.open(await response.arrayBuffer(), 'report.ppt')
+console.log(viewer.format, viewer.slideCount)
 ```
 
 - `createSlideViewer` starts in locked read-only mode. For editing, import `createSlideEditor` instead. Pass `{ browseMode: true }` to start in temporary browse mode or `{ showBrowseMode: false }` to hide the Browse button.

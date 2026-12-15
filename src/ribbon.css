@@ -514,7 +514,7 @@
 #exit-browse:hover { background: #e3edfc; }
 #browse-thumbnails[aria-pressed=true] { background: #ffffff26; border-radius: 3px; }
 #app[data-browsing] :is(#ribbon-tabs, .ribbon-panel, .ribbon-step, #browse-mode, .quick-history,
-  #new-deck, #save, #download, #file-new, #file-save-pptx, #file-save, #file-drafts, #save-as, .auto-save, #draft-hint, #review-status),
+  #new-deck, #save, #download, #file-new, #file-save-pptx, #file-save, #file-drafts, #save-as, .auto-save, #draft-hint, #status-comments, #review-status:not(:has(.has-notes, [aria-expanded=true]))),
 #app[data-embedded] :is(#file-drafts, #file-save, .auto-save, #open-example, #draft-hint) { display: none; }
 #app[data-browsing] .ribbon-title { min-height: 36px; }
 #app[data-browsing] .quick-access { margin-left: 0; }

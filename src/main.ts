@@ -20,7 +20,7 @@ import { FormatTools } from './format-tools';
 import { flipFrames } from './object-format';
 import { canCrop, fillCrop, resetCrop, type Photo } from './picture-edit';
 import { drawIcons } from './icons';
-import { isCompoundFile } from './legacy/compound-file';
+import { inputBytes, presentationFormat, presentationName } from './slide-input';
 import type { Frame, Point, Presentation, Shape, SlideObject } from './model';
 import { DesignTools } from './design-tools';
 import { applyLayout, centeredCrop, masterBackgroundScope, slideFromLayout, withBackground } from './slide-design';
@@ -53,7 +53,9 @@ function byId<T extends HTMLElement = HTMLElement>(id: string): T {
 const host = (window as Window & { __owlSlide?: SlideHost }).__owlSlide;
 const options = host?.options ?? initialMode(new URLSearchParams(location.search));
 let readOnly = !!options.readOnly;
-let browsing = readOnly || !!options.browseMode;
+let requestedBrowse = readOnly || !!options.browseMode;
+let browsing = requestedBrowse;
+let format: 'ppt' | 'pptx' | undefined;
 const app = byId('app');
 app.toggleAttribute('data-embedded', !!host);
 const file = byId<HTMLInputElement>('file');
@@ -390,10 +392,19 @@ async function load(source: Promise<ArrayBuffer>, filename: string, draft?: Draf
   try {
     const [data] = await Promise.all([source, files.flush()]);
     if (version !== loadVersion) return;
-    const legacy = isCompoundFile(data) || /\.ppt$/i.test(filename);
-    const editable = legacy ? undefined : await readPptxDocument(data);
+    const detected = presentationFormat(data);
+    const editable = detected === 'pptx' ? await readPptxDocument(data) : undefined;
     const result = editable?.presentation ?? await (await import('./legacy/ppt')).readPpt(data);
     if (version !== loadVersion) return;
+    filename = presentationName(filename, detected);
+    format = detected;
+    browsing = requestedBrowse || format === 'ppt';
+    syncBrowseBar();
+    if (browsing) {
+      selectionPane.open = false;
+      sectionForm.hidden = true;
+      chartTools.close();
+    }
     review.sync(undefined, -1, false);
     notesSession = undefined;
     editor = editable && new EditSession(result, editable.source);
@@ -444,10 +455,6 @@ function openBundled(name: string, filename: string) {
 }
 
 function openFile(documentFile: File) {
-  if (!/\.pptx?$/i.test(documentFile.name)) {
-    showError(t('请选择 .ppt 或 .pptx 格式的 PowerPoint 文件。'));
-    return;
-  }
   if (confirmReplace()) void load(documentFile.arrayBuffer(), documentFile.name);
 }
 
@@ -576,7 +583,7 @@ function syncEditorControls() {
   formatTools.sync(selected, count);
   tableTools.sync(single, selected);
   chartTools.sync(selected);
-  review.sync(editor && !masterMode ? deck?.slides : undefined, page, enabled && !masterMode);
+  review.sync(!masterMode ? deck?.slides : undefined, page, enabled && !masterMode, browsing && !loading);
   syncAlignment(count);
   search.sync(deck, enabled);
   const slideCommands = slideActions(page);
@@ -1695,7 +1702,7 @@ document.addEventListener('keydown', (event) => {
   if (!deck || event.defaultPrevented || event.isComposing ||
       event.target instanceof HTMLSelectElement || event.target instanceof HTMLTextAreaElement) return;
   const input = event.target instanceof HTMLInputElement ? event.target : undefined;
-  if (browsing && !readOnly && event.key === 'Escape' && !document.fullscreenElement &&
+  if (browsing && !readOnly && format !== 'ppt' && event.key === 'Escape' && !document.fullscreenElement &&
       !document.querySelector(':popover-open, dialog[open]')) {
     event.preventDefault();
     if (search.active) search.close();
@@ -1805,20 +1812,23 @@ const setLocale = initializeLanguage(byId('language'), () => {
 syncBrowseBar();
 syncControls();
 if (host) initializeEmbed(host);
-else openBundled('forma.pptx', t('FORMA 空间设计.pptx'));
+else if (new URLSearchParams(location.search).get('sample') === 'ppt') {
+  openBundled('forma.ppt', presentationName(t('FORMA 空间设计.pptx'), 'ppt'));
+} else openBundled('forma.pptx', t('FORMA 空间设计.pptx'));
 
 function syncBrowseBar() {
   app.toggleAttribute('data-browsing', browsing);
   byId('browse-mode').hidden = host?.options.showBrowseMode === false;
   byId('browse-tools').hidden = !browsing;
-  byId('exit-browse').hidden = readOnly;
+  byId('exit-browse').hidden = readOnly || format === 'ppt';
   byId('browse-thumbnails').setAttribute('aria-pressed', String(showThumbnails.checked));
 }
 
 function switchMode(browse: boolean, locked: boolean) {
-  const next = locked || browse;
-  if (next === browsing && readOnly === locked) return;
   if (masterMode || updatingDesign) throw new Error('Close Slide Master before switching modes.');
+  requestedBrowse = locked || browse;
+  const next = requestedBrowse || format === 'ppt';
+  if (next === browsing && readOnly === locked) return;
   inlineText.finish();
   crop.finish(true);
   selector.cancelGesture();
@@ -1860,14 +1870,11 @@ function initializeEmbed(bridge: SlideHost) {
   byId('empty').hidden = false;
   stage.setAttribute('aria-busy', 'false');
   bridge.api = {
-    async open(input) {
+    async open(input, filename) {
       const file = await input;
       if (saving || masterMode || updatingDesign) throw new Error('Finish saving or editing the master before opening another presentation.');
       inlineText.finish();
-      if (!/\.pptx?$/i.test(file.name)) throw new Error(t('请选择 .ppt 或 .pptx 格式的 PowerPoint 文件。'));
-      // A host File belongs to a different window. Give the ZIP reader a local ArrayBuffer.
-      const data = file.arrayBuffer().then(bytes => new Uint8Array(bytes).slice().buffer);
-      await load(data, file.name, undefined, true);
+      await load(inputBytes(file), filename ?? ('name' in file ? file.name : ''), undefined, true);
     },
     async exportFile() {
       if (!editor || loading || masterMode) throw new Error('Open a PPTX and close Slide Master before exporting.');
@@ -1889,5 +1896,6 @@ function initializeEmbed(bridge: SlideHost) {
     get currentSlide() { return deck ? page + 1 : 0; },
     get slideCount() { return deck?.slides.length ?? 0; },
     get isBrowsing() { return browsing; },
+    get format() { return format; },
   };
 }

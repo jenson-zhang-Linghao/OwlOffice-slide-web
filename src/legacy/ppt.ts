@@ -34,6 +34,22 @@ function slideReferences(list: PptRecord) {
   return slides;
 }
 
+// Notes are separate persisted pages. Only the body has text type 2;
+// captions, page numbers and date fields must not leak into the notes.
+function notesBody(entries: PptRecord[], depth = 0): string | undefined {
+  if (depth > 64) return;
+  for (const entry of entries) {
+    if (entry.type === RecordType.ShapeGroup) {
+      const text = notesBody(records(entry), depth + 1);
+      if (text) return text;
+    } else if (entry.type === RecordType.ShapeContainer) {
+      const box = records(entry).find(item => item.type === RecordType.ClientTextbox);
+      const text = legacyText(records(box));
+      if (text.kind === 2 && text.value) return text.value.replace(/\r\n?|\x0b/g, '\n');
+    }
+  }
+}
+
 function getColors(atoms: PptRecord[]) {
   const item = atoms.find((atom) => atom.type === RecordType.ColorScheme && atom.instance === 1)
     ?? atoms.find((atom) => atom.type === RecordType.ColorScheme);
@@ -80,6 +96,13 @@ export async function readPpt(data: ArrayBuffer): Promise<Presentation> {
         masters.set(id, { atoms: masterAtoms, drawing: drawingRecords(masterAtoms) });
       }
     }
+    const notesPages = new Map<number, number>();
+    const notesList = atoms.find(atom => atom.type === RecordType.SlideList && atom.instance === 2);
+    for (const entry of records(notesList)) {
+      if (entry.type !== RecordType.SlidePersist) continue;
+      const notesId = field(entry, 12), persistId = field(entry, 0);
+      if (notesId && persistId) notesPages.set(notesId, persistId);
+    }
     const fonts = getFonts(atoms);
     const environment = records(atoms.find((item) => item.type === RecordType.Environment));
     const images = new LegacyImages(atoms, container.read('Pictures'));
@@ -89,6 +112,10 @@ export async function readPpt(data: ArrayBuffer): Promise<Presentation> {
       if (slide?.type !== RecordType.Slide) throw new Error(t("PPT 的第 {0} 张幻灯片记录无效。", index + 1));
       const slideAtoms = records(slide);
       const definition = slideAtoms.find((atom) => atom.type === RecordType.SlideAtom);
+      const show = slideAtoms.find(atom => atom.type === RecordType.SlideShowInfo);
+      const hidden = Boolean((show?.bytes[10] ?? 0) & 4);
+      const notesPage = lookup(notesPages.get(field(definition, 16) ?? 0));
+      const notes = notesPage?.type === RecordType.Notes ? notesBody(drawingRecords(records(notesPage))) : undefined;
       const masterId = field(definition, 12);
       const master = masterId === undefined ? undefined : masters.get(masterId);
       const flags = definition && definition.bytes.length >= 22 ? binaryView(definition.bytes).getUint16(20, true) : 0;
@@ -104,7 +131,7 @@ export async function readPpt(data: ArrayBuffer): Promise<Presentation> {
       ]);
       omitted += outlines.filter((text, index) => text.value && !ctx.matchedOutlines.has(index)).length;
       const outlineTitle = outlines.find((text) => (text.kind === 0 || text.kind === 6) && text.value)?.value.trim();
-      return { name: (ctx.title || outlineTitle || t("幻灯片 {0}", index + 1)).replace(/[\r\n\x0b]+/g, ' '),
+      return { hidden, notes, name: (ctx.title || outlineTitle || t("幻灯片 {0}", index + 1)).replace(/[\r\n\x0b]+/g, ' '),
         background: (flags & 4 ? base.background ?? page.background : page.background) ?? { kind: 'solid', color: colors[0] },
         objects: [...(flags & 1 ? base.objects : []), ...page.objects], omitted, approximated };
     }));

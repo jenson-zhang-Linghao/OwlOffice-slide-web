@@ -2,13 +2,19 @@
 
 简体中文 · [English](https://github.com/jenson-zhang-Linghao/OwlOffice-slide-web/blob/main/README.en.md) · [npm](https://www.npmjs.com/package/@owloffice/slide)
 
-OwlOffice Slide 是一款在浏览器中运行的幻灯片编辑器。拖入 PPTX 文件即可编辑、放映，再下载为 PPTX。文件解析、渲染和导出都在本机完成，无需后端服务。
+OwlOffice Slide 是一款在浏览器中运行的幻灯片编辑器。支持直接浏览旧版 PPT，编辑、放映和保存 PPTX。文件解析、渲染和导出都在本机完成，无需后端服务。
 
 ## 在线 Demo
 
-**[在线编辑](https://jenson-zhang-linghao.github.io/OwlOffice-slide-web/?lang=zh-CN)** · **[浏览演示](https://jenson-zhang-linghao.github.io/OwlOffice-slide-web/?mode=browse&lang=zh-CN)**
+**[在线编辑](https://jenson-zhang-linghao.github.io/OwlOffice-slide-web/?lang=zh-CN)** · **[浏览演示](https://jenson-zhang-linghao.github.io/OwlOffice-slide-web/?mode=browse&lang=zh-CN)** · **[打开旧版 PPT 示例](https://jenson-zhang-linghao.github.io/OwlOffice-slide-web/?sample=ppt&lang=zh-CN)**
 
 点击截图即可进入对应模式。可以直接体验内置的 5 页示例，也可以拖入本地文稿。
+
+### 打开 PowerPoint 97–2003 文件
+
+点击「打开」或拖入本地 `.ppt` 文件。浏览器直接读取二进制文稿，自动进入只读浏览。可逐页查找文字、放映、导出图片和 PDF。带有演讲者备注的页面可点击底部「备注」查看。隐藏页保留在缩略图中，连续放映时跳过。
+
+重新打开 `.pptx` 会恢复之前的编辑或浏览模式。旧版 PPT 暂不支持修改、另存为 PPTX 或打开加密文件。
 
 ## 产品截图
 
@@ -46,6 +52,15 @@ document.querySelector('#file').onchange = async event => {
   const file = event.target.files[0]
   if (file) await viewer.open(file)
 }
+```
+
+也可以从接口加载。`open` 支持 `File`、`Blob`、`ArrayBuffer` 和 `Uint8Array`，按文件内容识别格式，第二个参数是可选的文件名。
+
+```js
+const response = await fetch('/files/report.ppt')
+if (!response.ok) throw new Error('读取文稿失败')
+await viewer.open(await response.arrayBuffer(), 'report.ppt')
+console.log(viewer.format, viewer.slideCount)
 ```
 
 - `createSlideViewer` 默认锁定只读。需要编辑时，改用同一包的 `createSlideEditor`。可传 `{ browseMode: true }` 从浏览状态启动，或传 `{ showBrowseMode: false }` 隐藏浏览按钮。

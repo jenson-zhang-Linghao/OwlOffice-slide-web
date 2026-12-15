@@ -1371,3 +1371,36 @@ test('cancelling the picker skips serialization and failed writes abort without 
   assert.equal(aborted, true);
   assert.equal(destination.name, undefined);
 });
+
+test('opening presentations uses their bytes, including offset views and unnamed blobs', async () => {
+  const { inputBytes, presentationFormat, presentationName } = await server.ssrLoadModule('/src/slide-input.ts');
+  const bytes = new Uint8Array([11, 12, 0x50, 0x4b, 3, 4, 13]);
+  const data = await inputBytes(bytes.subarray(2, 6));
+  assert.equal(data.byteLength, 4);
+  assert.equal(presentationFormat(data), 'pptx');
+  assert.equal(presentationName('报告.PPT', 'pptx'), '报告.pptx');
+  assert.equal(presentationName('报告.pptx', 'ppt'), '报告.ppt');
+  assert.equal(presentationName('报告.PPT', 'ppt'), '报告.PPT');
+  assert.match(presentationName('', 'ppt'), /\.ppt$/);
+  assert.throws(() => presentationFormat(bytes.buffer), /\.ppt/);
+  assert.deepEqual(await inputBytes(new Blob([data])), data);
+  assert.deepEqual(await inputBytes(data), data);
+});
+
+test('a binary PowerPoint 97–2003 file opens with slides, images and per-slide speaker notes', async t => {
+  const { readFile } = await import('node:fs/promises');
+  const { inputBytes, presentationFormat } = await server.ssrLoadModule('/src/slide-input.ts');
+  const { readPpt } = await server.ssrLoadModule('/src/legacy/ppt.ts');
+  const data = await inputBytes(await readFile(new URL('../public/forma.ppt', import.meta.url)));
+  assert.equal(presentationFormat(data), 'ppt');
+  await assert.rejects(readPpt(data.slice(0, 128)), /OLE/);
+  globalThis.Image = class { async decode() {} };
+  t.after(() => { delete globalThis.Image; });
+  const { width, height, slides } = await readPpt(data);
+  assert.deepEqual([width, height, slides.length], [1280, 720, 5]);
+  assert.ok(slides[0].objects.some(o => o.kind === 'picture'));
+  assert.match(slides[0].objects.map(objectText).join(' '), /Spaces with\npurpose/);
+  assert.deepEqual(slides.map(s => s.notes), ['空间设计 · FORMA\nSpaces with purpose.', undefined,
+    'Material and light', undefined, undefined]);
+  assert.ok(slides.every(s => !s.hidden && !s.omitted));
+});
