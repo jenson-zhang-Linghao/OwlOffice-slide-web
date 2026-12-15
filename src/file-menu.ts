@@ -41,8 +41,10 @@ export class FileMenu {
   private session?: EditSession;
   private exporting = false;
   private filename = '';
+  private lastSave?: 'saved' | 'downloaded';
   private busy = false;
   private version = 0;
+  private feedbackTimer?: number;
 
   constructor(private host: Host) {
     if (host.embedded) this.toggle.checked = false;
@@ -64,7 +66,7 @@ export class FileMenu {
     this.menu.onkeydown = e => e.stopPropagation();
     button('file-current').onclick = () => this.showDrafts(false);
     button('file-drafts').onclick = () => this.showDrafts(true);
-    for (const [id, action] of [['file-new', 'new-deck'], ['file-open', 'open']]) {
+    for (const [id, action] of [['file-new', 'new-deck'], ['file-open', 'open'], ['file-save-pptx', 'save']]) {
       button(id).onclick = () => { this.menu.hidePopover(); button(action).click(); };
     }
     get('save-as').onsubmit = e => {
@@ -119,6 +121,8 @@ export class FileMenu {
     if (info) {
       try { sessionStorage.setItem(recent, info.id); } catch { /* Recovery via the draft list still works. */ }
     }
+    this.lastSave = undefined;
+    get('save-feedback').hidden = true;
     this.filename = filename;
     this.session = session;
     this.draft = undefined;
@@ -153,7 +157,18 @@ export class FileMenu {
     this.update();
   }
 
-  downloaded() {
+  saved(kind: 'saved' | 'downloaded', name?: string) {
+    this.lastSave = kind;
+    const feedback = get('save-feedback');
+    feedback.textContent = kind === 'saved' ? t('已保存') : t('下载已开始');
+    feedback.hidden = false;
+    clearTimeout(this.feedbackTimer);
+    this.feedbackTimer = window.setTimeout(() => { feedback.hidden = true; }, 2200);
+    if (name) {
+      this.filename = name;
+      if (this.draft) this.draft.name = name;
+      get('filename').textContent = get('filename').title = name;
+    }
     if (!this.session?.dirty) this.dismiss();
   }
 
@@ -165,17 +180,17 @@ export class FileMenu {
       : state === 'pending' ? t('等待保存') : state === 'saved' ? t('已存本地草稿') : this.toggle.checked ? t('编辑后保存') : t('自动保存已关');
     get('draft-state').textContent = summary;
     status.toggleAttribute('data-error', state === 'failed');
-    status.textContent = this.busy ? t('正在生成 PPTX…') : !draft || state === 'failed' || state === 'saving' || state === 'saved'
-      ? summary : this.session?.dirty ? t('未下载更改') : t('可编辑');
-    status.title = draft?.error || (draft?.upToDate ? t('仅保存在此浏览器，未修改原文件。') : '');
     const locked = this.host.browsing();
-    if (locked) {
-      status.textContent = t('只读浏览');
-      status.title = '';
-    } else if (this.host.embedded && this.session && !this.busy) {
-      status.textContent = this.session.dirty ? t('未下载更改') : t('可编辑');
-    }
-    button('file-new').disabled = locked;
+    const saved = this.lastSave && !this.session?.dirty;
+    status.textContent = locked || !this.session ? t('只读浏览') : this.busy ? t('正在保存…')
+      : saved ? (this.lastSave === 'saved' ? t('已保存') : t('下载已开始'))
+      : state === 'failed' || state === 'saving' || state === 'saved' ? summary
+      : this.session.dirty ? t('有未保存的更改') : t('可编辑');
+    status.title = locked || saved ? '' : draft?.error || (draft?.upToDate ? t('仅保存在此浏览器，未修改原文件。') : '');
+    button('file-save-pptx').disabled = locked || !this.session || this.busy;
+    button('file-new').disabled = locked || this.busy;
+    button('file-open').disabled = this.busy;
+    button('file-drafts').disabled = this.busy;
     button('file-save').disabled = locked || !draft || state === 'saving';
     button('save-copy').disabled = locked || !this.session || this.busy;
     input('save-name').disabled = locked || !this.session;

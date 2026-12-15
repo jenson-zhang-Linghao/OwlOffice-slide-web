@@ -1,6 +1,6 @@
 {
   "name": "@owloffice/slide",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Embeddable browser presentation viewer and PPTX editor with PPT support, slide shows and English and Chinese controls",
   "homepage": "https://jenson-zhang-linghao.github.io/OwlOffice-slide-web/",
   "repository": {

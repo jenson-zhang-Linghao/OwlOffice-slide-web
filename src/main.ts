@@ -1,3 +1,5 @@
+import { browserPicker, PptxDestination, pptxMime } from './save';
+import { exportName } from './slide-export';
 import type { SlideHost } from './library';
 import { allowsEditing, initialMode } from './browse';
 import { initializeLanguage, onLanguageChange, t } from './i18n';
@@ -99,6 +101,7 @@ let masterMode: {
 } | undefined;
 let updatingDesign = false;
 let saving: EditSession | undefined;
+let destination = new PptxDestination();
 let loading = false;
 let page = 0;
 let scale: number | undefined;
@@ -128,7 +131,7 @@ const selectionPane = new SelectionPane(pane, byId<HTMLUListElement>('selection-
   (index, extend) => selector.select(index, extend), openPaneObjectMenu);
 const inlineText = new InlineTextEditor(paper, canvas, byId<HTMLCanvasElement>('text-overlay'),
   byId<HTMLTextAreaElement>('text-input'), {
-    size: () => deck, commit: commitText, repaint: schedulePaint, save: () => { void download(); }, history: changeHistory,
+    size: () => deck, commit: commitText, repaint: schedulePaint, history: changeHistory,
     selectionChanged: () => {
       tableTools.editing(inlineText.cellPosition);
       syncHomeText();
@@ -198,7 +201,6 @@ const review = new ReviewTools({
     if (slide && !masterMode) replaceCurrentSlide({ ...slide, comments });
   },
   navigate: index => selectPage(index, true),
-  save: () => { void download(); },
 });
 const files = new FileMenu({
   embedded: !!host, browsing: () => browsing,
@@ -396,6 +398,7 @@ async function load(source: Promise<ArrayBuffer>, filename: string, draft?: Draf
     notesSession = undefined;
     editor = editable && new EditSession(result, editable.source);
     deck = editor?.document ?? result;
+    destination = new PptxDestination();
     files.opened(editor, filename, draft);
     search.close();
     rail.reset();
@@ -449,7 +452,7 @@ function openFile(documentFile: File) {
 }
 
 function confirmReplace() {
-  if (masterMode || updatingDesign) return false;
+  if (masterMode || updatingDesign || saving) return false;
   inlineText.finish();
   return !editor?.dirty || files.currentSaved || window.confirm(t('当前文稿有尚未保存的更改，仍要切换文稿吗？'));
 }
@@ -533,15 +536,16 @@ function syncEditorControls() {
   const anyShape = Boolean(slide && [...selector.indices].some((index) => slide.objects[index]?.kind === 'shape'));
   const canPresent = !!deck && !masterMode && !loading;
   const commandState: Record<string, boolean> = {
+    save: enabled && !masterMode && saving !== editor,
     download: enabled && !masterMode && saving !== editor,
     'apply-master': enabled && !!masterMode,
     'cancel-master': enabled && !!masterMode,
     'browse-mode': !!deck && !masterMode && !loading,
     'browse-find': !!deck && !loading,
     'browse-present': canPresent,
-    'new-deck': !browsing && !masterMode && !updatingDesign,
-    'open-example': !masterMode && !updatingDesign,
-    open: !masterMode && !updatingDesign,
+    'new-deck': !browsing && !masterMode && !updatingDesign && !saving,
+    'open-example': !masterMode && !updatingDesign && !saving,
+    open: !masterMode && !updatingDesign && !saving,
     present: canPresent,
     'present-start': canPresent,
     'present-footer': canPresent,
@@ -1198,31 +1202,76 @@ function handleObjectKey(event: KeyboardEvent) {
   return true;
 }
 
-async function download(asName?: string) {
-  if (masterMode) return updateDesign('apply');
+async function makePptx(snapshot: EditablePresentation, source: EditSession['source'], name: string) {
+  const { writePptx } = await import('./pptx-write');
+  const blob = await writePptx(snapshot, source);
+  return new File([blob], name, { type: pptxMime });
+}
+
+async function savePresentation(copy = false, asName?: string): Promise<boolean> {
+  if (!editor || !canEdit() || masterMode) throw new Error('Open an editable PPTX and close Slide Master before saving.');
+  if (saving) throw new Error('A save is already in progress.');
+  if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur();
   crop.finish(true);
-  if (!editor || !canEdit() || saving === editor) return;
   const session = editor;
-  const documentSnapshot = session.document;
-  const sourceSnapshot = session.source;
-  const filename = asName || byId('filename').textContent?.replace(/\.pptx?$/i, '') || t('演示文稿');
+  const { document: snapshot, source } = session;
+  const name = (asName || exportName(byId('filename').textContent ?? '')) + '.pptx';
+  const makeFile = () => makePptx(snapshot, source, name);
+  const onSave = host?.options.onSave;
+  const picker = browserPicker();
   byId('notice').hidden = true;
   saving = session;
   syncEditorControls();
   try {
-    const { writePptx } = await import('./pptx-write');
-    const blob = await writePptx(documentSnapshot, sourceSnapshot);
-    if (editor !== session) return;
-    downloadBlob(blob, filename + '.pptx');
-    session.saved = documentSnapshot;
-    files.downloaded();
-  } catch (error) {
-    if (editor === session) showError(error instanceof Error ? error.message : t('无法生成 PPTX 文件。'));
+    let downloaded = false;
+    if (!copy && onSave) {
+      await onSave(await makeFile());
+    } else if (!copy && picker) {
+      if (!await destination.write(name, makeFile, picker)) return false;
+    } else {
+      downloadBlob(await makeFile(), name);
+      downloaded = true;
+    }
+    // Downloading a copy does not update an existing file or the host's stored document.
+    if (!copy || (!onSave && !destination.name)) {
+      session.saved = snapshot;
+      files.saved(downloaded ? 'downloaded' : 'saved', downloaded ? undefined : destination.name);
+    }
+    return true;
   } finally {
-    if (saving === session) saving = undefined;
+    saving = undefined;
     syncEditorControls();
   }
 }
+
+function saveFromUI() {
+  if (masterMode) { void updateDesign('apply'); return; }
+  if (!canEdit() || saving) return;
+  void savePresentation().catch(error => {
+    const fallback = t('保存失败，请重试或下载 PPTX 副本。');
+    showError(error instanceof Error && error.message ? fallback + ' ' + error.message : fallback);
+  });
+}
+
+async function download(asName?: string) {
+  if (!canEdit() || masterMode || saving) return;
+  try {
+    await savePresentation(true, asName);
+  } catch (error) {
+    showError(error instanceof Error ? error.message : t('无法生成 PPTX 文件。'));
+  }
+}
+
+// Capture once, before notes, inline text and chart cells handle their local shortcuts.
+document.addEventListener('keydown', event => {
+  if (event.defaultPrevented || event.isComposing || event.altKey || !(event.ctrlKey || event.metaKey) ||
+      event.key.toLowerCase() !== 's' || !canEdit()) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (event.repeat) return;
+  if (byId('file-menu').matches(':popover-open')) byId('file-menu').hidePopover();
+  saveFromUI();
+}, true);
 
 const connectorMenu = byId('connector-menu');
 bindRibbonPopover(byId('insert-connector'), connectorMenu);
@@ -1513,6 +1562,7 @@ for (const button of slideMenuButtons) {
 }
 byId('undo').addEventListener('click', () => changeHistory(false));
 byId('redo').addEventListener('click', () => changeHistory(true));
+byId('save').addEventListener('click', saveFromUI);
 byId('download').addEventListener('click', () => { void download(); });
 window.addEventListener('beforeunload', (event) => {
   if (host || (!editor?.dirty && !masterMode?.parent.dirty) || (!masterMode && files.currentSaved)) return;
@@ -1683,9 +1733,6 @@ document.addEventListener('keydown', (event) => {
     } else if (key === 'z' || key === 'y') {
       event.preventDefault();
       changeHistory(key === 'y' || event.shiftKey);
-    } else if (key === 's') {
-      event.preventDefault();
-      void download();
     } else if (key === 'g' && selector.indices.size) {
       event.preventDefault();
       arrangeObjects(event.shiftKey ? 'ungroup' : 'group');
@@ -1814,9 +1861,9 @@ function initializeEmbed(bridge: SlideHost) {
   stage.setAttribute('aria-busy', 'false');
   bridge.api = {
     async open(input) {
-      if (masterMode || updatingDesign) throw new Error('Close Slide Master before opening another presentation.');
-      inlineText.finish();
       const file = await input;
+      if (saving || masterMode || updatingDesign) throw new Error('Finish saving or editing the master before opening another presentation.');
+      inlineText.finish();
       if (!/\.pptx?$/i.test(file.name)) throw new Error(t('请选择 .ppt 或 .pptx 格式的 PowerPoint 文件。'));
       // A host File belongs to a different window. Give the ZIP reader a local ArrayBuffer.
       const data = file.arrayBuffer().then(bytes => new Uint8Array(bytes).slice().buffer);
@@ -1826,12 +1873,10 @@ function initializeEmbed(bridge: SlideHost) {
       if (!editor || loading || masterMode) throw new Error('Open a PPTX and close Slide Master before exporting.');
       inlineText.finish();
       crop.finish(true);
-      const { document: snapshot, source } = editor;
-      const name = byId('filename').textContent || t('未命名演示文稿.pptx');
-      const { writePptx } = await import('./pptx-write');
-      const blob = await writePptx(snapshot, source);
-      return new File([blob], name, { type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' });
+      return makePptx(editor.document, editor.source, byId('filename').textContent || t('未命名演示文稿.pptx'));
     },
+    save: () => savePresentation(),
+    get dirty() { return !!editor?.dirty || !!masterMode?.parent.dirty; },
     setLocale,
     setReadOnly: value => switchMode(value, value),
     setBrowseMode: value => switchMode(value, readOnly),

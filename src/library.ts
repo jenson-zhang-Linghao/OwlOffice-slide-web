@@ -2,6 +2,8 @@ export type SlideLocale = 'zh-CN' | 'en';
 
 export interface SlideOptions {
   locale?: SlideLocale;
+  /** Handle Save and Ctrl/Cmd+S. Reject on failure to keep changes marked unsaved. */
+  onSave?: (file: File) => void | Promise<void>;
   /** Force the browsing UI until the host calls setReadOnly(false). */
   readOnly?: boolean;
   /** Start in temporary browse mode, with an exit button. */
@@ -13,6 +15,9 @@ export interface SlideOptions {
 export interface SlideEditor {
   open(file: File | Promise<File>): Promise<void>;
   exportFile(): Promise<File>;
+  /** Returns false if the file picker was cancelled. */
+  save(): Promise<boolean>;
+  readonly dirty: boolean;
   setReadOnly(value: boolean): void;
   setBrowseMode(value: boolean): void;
   setLocale(locale: SlideLocale): void;
@@ -46,7 +51,8 @@ export function createSlideEditor(container: HTMLElement, options: SlideOptions 
   frame.style.cssText = 'display:block;width:100%;height:100%;border:0';
   container.append(frame);
   const host: SlideHost = {
-    options: { ...options },
+    options: { ...options, onSave: options.onSave && (file =>
+      options.onSave!(new File([file], file.name, { type: file.type }))) },
     blank: () => Uint8Array.from(atob(SLIDE_BLANK), char => char.charCodeAt(0)).buffer,
   };
   // Each instance owns its document, CSS, keyboard shortcuts and fullscreen state.
@@ -73,6 +79,8 @@ export function createSlideEditor(container: HTMLElement, options: SlideOptions 
   }
   return {
     open: async file => api().open(file),
+    save: async () => api().save(),
+    get dirty() { return api().dirty; },
     exportFile: async () => {
       const result = await api().exportFile();
       return new File([result], result.name, { type: result.type });

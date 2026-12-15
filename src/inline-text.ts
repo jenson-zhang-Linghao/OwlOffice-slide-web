@@ -13,7 +13,6 @@ interface InlineHost {
   size: () => Pick<Presentation, 'width' | 'height'> | undefined;
   commit: (index: number, shape: SlideObject, draft: boolean) => void;
   repaint: () => void;
-  save: () => void;
   history: (redo: boolean) => void;
   selectionChanged: () => void;
   clipboardError: (message: string) => void;
@@ -417,10 +416,9 @@ export class InlineTextEditor {
     if (!this.editing || this.composition || event.isComposing || event.keyCode === 229) return;
     const control = event.ctrlKey || event.metaKey;
     const key = event.key.toLowerCase();
-    if (control && (key === 'z' || key === 'y' || key === 's')) {
+    if (control && (key === 'z' || key === 'y')) {
       event.preventDefault();
-      if (key === 's') this.host.save();
-      else this.host.history(key === 'y' || event.shiftKey);
+      this.host.history(key === 'y' || event.shiftKey);
       return;
     }
     if (control && !event.altKey && !event.shiftKey && ['b', 'i', 'u'].includes(key)) {

@@ -1312,3 +1312,62 @@ test('the editor and viewer can be imported without a DOM and reject detached ho
     assert.throws(() => mount({ isConnected: false }), /connected element/);
   }
 });
+
+test('saving reuses the chosen file only within this presentation and checks external changes', async () => {
+  const { PptxDestination, pptxMime } = await server.ssrLoadModule('/src/save.ts');
+  let picks = 0, writes = 0, modified = 1;
+  const handle = {
+    name: 'slides.pptx',
+    async getFile() { return { size: 123, lastModified: modified }; },
+    async createWritable() {
+      return {
+        async write(file) { assert.equal(file.type, pptxMime); writes++; },
+        async close() { modified++; },
+      };
+    },
+  };
+  const picker = async options => {
+    picks++;
+    assert.equal(options.suggestedName, handle.name);
+    assert.deepEqual(options.types[0].accept[pptxMime], ['.pptx']);
+    return handle;
+  };
+  const file = async () => new File(['test'], handle.name, { type: pptxMime });
+  const destination = new PptxDestination();
+  const save = () => destination.write(handle.name, file, picker);
+  assert.equal(await save(), true);
+  assert.equal(await save(), true);
+  assert.equal(picks, 1);
+  assert.equal(writes, 2);
+  modified++;
+  await assert.rejects(save(), /磁盘上的文件已更改/);
+  assert.equal(writes, 2);
+  assert.equal(destination.name, undefined);
+  await save();
+  assert.equal(picks, 2);
+  await new PptxDestination().write(handle.name, file, picker);
+  assert.equal(picks, 3);
+});
+
+test('cancelling the picker skips serialization and failed writes abort without binding a file', async () => {
+  const { PptxDestination } = await server.ssrLoadModule('/src/save.ts');
+  const destination = new PptxDestination();
+  const cancel = async () => { throw new DOMException('Cancelled', 'AbortError'); };
+  assert.equal(await destination.write('file.pptx', () => assert.fail(), cancel), false);
+  await assert.rejects(destination.write('file.pptx', () => assert.fail(), async () => ({ name: 'file.pdf' })), /pptx/);
+  let aborted = false;
+  const handle = {
+    name: 'file.pptx',
+    async getFile() { return { size: 0, lastModified: 0 }; },
+    async createWritable() {
+      return {
+        async write() {},
+        async close() { throw new Error('Disk full'); },
+        async abort() { aborted = true; },
+      };
+    },
+  };
+  await assert.rejects(destination.write(handle.name, async () => new File([], handle.name), async () => handle), /Disk full/);
+  assert.equal(aborted, true);
+  assert.equal(destination.name, undefined);
+});

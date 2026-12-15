@@ -54,6 +54,30 @@ document.querySelector('#file').onchange = async event => {
 - `await viewer.exportFile()` 返回当前 PPTX 的 `File`。嵌入版不自动保存草稿，宿主需自行保存。卸载时调用 `viewer.destroy()`。
 - 组件使用独立的同源 iframe，包含样式、脚本和空白模板，可同时挂载多个实例。页面的内容安全策略需允许组件运行内联脚本和样式。
 
+### 保存编辑结果
+
+网页版点击顶部「保存」或「文件 → 保存」，也可以按 **Ctrl+S / ⌘+S**。支持文件写入的浏览器会在首次保存时让你选择 PPTX 位置，本次打开期间后续保存写回该文件。如果检测到文件已被其他程序修改，编辑器会停止写入。再次保存时请选择新文件名。不支持直接写入的浏览器会下载 PPTX 副本。
+
+嵌入版可以用下面的编辑器替换上面的只读组件。`onSave` 接收 PPTX `File`。示例中的 `/api/slides/current` 需要由宿主应用提供，未配置回调时使用网页版的本地保存方式。
+
+```js
+import { createSlideEditor } from '@owloffice/slide'
+
+const editor = createSlideEditor(document.querySelector('#slides'), {
+  async onSave(file) {
+    const response = await fetch('/api/slides/current', { method: 'PUT', body: file })
+    if (!response.ok) throw new Error('Save failed (' + response.status + ')')
+  }
+})
+
+document.querySelector('#file').onchange = async event => {
+  const file = event.target.files[0]
+  if (file) await editor.open(file)
+}
+```
+
+可调用 `await editor.save()` 触发相同流程。成功时返回 `true`，取消文件选择时返回 `false`。写入或回调失败时 Promise 会拒绝。通过 `editor.dirty` 判断是否有未保存的更改。保存过程中继续编辑的内容会保留为未保存状态。`exportFile()` 只生成文件，不改变保存状态。
+
 ## 本地运行
 
 使用 Node.js 22.12+ 和 npm，在项目目录运行以下命令。
@@ -73,7 +97,7 @@ npm run dev
 - **整理幻灯片**　拖动左侧缩略图排序，右键可复制、隐藏或分节。
 - **设置背景**　在「设计」中修改当前页背景，点击「应用到全部」统一各页。进入「视图 → 幻灯片母版」可修改公共图形与背景。如需覆盖关联页面的独立背景，勾选「清除页面和版式背景，跟随母版」，再点击「应用并返回」。
 - **审阅与放映**　添加备注和批注，按 F5 从头放映，按 Shift+F5 从当前页放映，按 Esc 退出。
-- **保存与导出**　点击「下载」保存 PPTX 副本。「文件」菜单支持恢复本地草稿、导出当前页 PNG、多页 PNG 压缩包和图片版 PDF。
+- **保存与导出**　点击「保存」写入 PPTX，点击「下载」获取副本。「文件」菜单支持恢复本地草稿、导出当前页 PNG、多页 PNG 压缩包和图片版 PDF。
 
 ## 兼容性和存储
 

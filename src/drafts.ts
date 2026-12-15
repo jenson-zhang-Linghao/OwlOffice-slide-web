@@ -120,7 +120,7 @@ export class DraftSession {
   state: DraftState;
   error = '';
 
-  constructor(private session: EditSession, readonly name: string, public info: DraftInfo | undefined,
+  constructor(private session: EditSession, public name: string, public info: DraftInfo | undefined,
     public enabled: boolean, private notify: () => void, private write: SaveDraft = savePptx) {
     this.seen = session.document;
     this.state = info ? 'saved' : 'idle';

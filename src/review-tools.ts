@@ -9,7 +9,6 @@ interface Host {
   notes: (text: string, continuing: boolean) => void;
   comments: (items: SlideComment[]) => void;
   navigate: (page: number) => void;
-  save: () => void;
 }
 
 export class ReviewTools {
@@ -45,11 +44,6 @@ export class ReviewTools {
     this.notes.onkeydown = e => {
       if (e.isComposing) return;
       if (e.key === 'Escape') this.toggleNotes();
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        this.host.save();
-        this.typing = false;
-      }
     };
     this.form.onsubmit = e => {
       e.preventDefault();

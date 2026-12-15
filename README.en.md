@@ -54,6 +54,30 @@ document.querySelector('#file').onchange = async event => {
 - `await viewer.exportFile()` returns a `File` for the open PPTX. Embedded instances leave draft storage to the host. Call `viewer.destroy()` on unmount.
 - Each instance uses its own same-origin iframe. Styles, scripts, and the blank template are bundled. The host page's content security policy must allow inline scripts and styles.
 
+### Saving changes
+
+Select **Save** in the top bar or the **File** menu, or press **Ctrl+S / ⌘+S**. In browsers with file system access, choose a PPTX destination on the first save. Later saves reuse it until another presentation is opened. If an external change is detected, saving stops. Save again under a different name. Other browsers download a PPTX copy.
+
+For an embedded editor, replace the viewer example with the following code. The host supplies the example endpoint `/api/slides/current`. The `onSave` callback receives a PPTX `File`. Omit it to use local saving.
+
+```js
+import { createSlideEditor } from '@owloffice/slide'
+
+const editor = createSlideEditor(document.querySelector('#slides'), {
+  async onSave(file) {
+    const response = await fetch('/api/slides/current', { method: 'PUT', body: file })
+    if (!response.ok) throw new Error('Save failed (' + response.status + ')')
+  }
+})
+
+document.querySelector('#file').onchange = async event => {
+  const file = event.target.files[0]
+  if (file) await editor.open(file)
+}
+```
+
+Call `await editor.save()` to trigger the same action. It returns `true` on success and `false` if the picker was cancelled. File or callback errors reject the promise. Read `editor.dirty` to detect unsaved changes, including edits made while a save was running. `exportFile()` generates a file without changing this state.
+
 ## Run locally
 
 Use Node.js 22.12+ and npm. Run these commands in the project directory.
@@ -73,7 +97,7 @@ Select **English** or **简体中文** in the top bar to switch languages withou
 - **Organize slides.** Drag thumbnails to reorder slides. Right-click to duplicate or hide slides and manage sections.
 - **Change backgrounds.** Choose a background under **Design** for the current slide or select **Apply to All**. Use **View → Slide Master** to edit shared graphics and backgrounds. To replace individual background overrides, check **Use master background on linked slides and layouts**, then choose **Apply & Close**.
 - **Review and present.** Add speaker notes and comments. Press F5 to present from the beginning, Shift+F5 to start from the current slide, and Esc to exit.
-- **Save and export.** Choose **Download** for a PPTX copy. Use **File** to restore local drafts, export a single PNG, save a ZIP of slide images, or create an image-based PDF.
+- **Save and export.** Choose **Save** to save your changes or **Download** for a separate copy. Use **File** to restore local drafts, export a single PNG, save a ZIP of slide images, or create an image-based PDF.
 
 ## Compatibility and storage
 

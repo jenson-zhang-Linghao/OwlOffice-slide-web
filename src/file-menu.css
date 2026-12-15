@@ -41,3 +41,12 @@
 @media (max-width: 900px) {
   #file-button { padding-inline: 7px; margin-right: 2px; }
 }
+
+#save-feedback { display: none; }
+@media (max-width: 800px) {
+  #save-feedback {
+    display: block; position: absolute; z-index: 3; bottom: 12px; left: 50%;
+    transform: translateX(-50%); background: #20497f; color: white; border-radius: 5px;
+    font-size: 12px; padding: 7px 14px; pointer-events: none; white-space: nowrap;
+  }
+}

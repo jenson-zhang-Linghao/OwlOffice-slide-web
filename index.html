@@ -44,6 +44,7 @@
             </div>
             <button id="new-deck" type="button" title="新建空白演示文稿">新建</button>
             <button id="open" type="button" title="打开演示文稿">打开</button>
+            <button id="save" type="button" aria-keyshortcuts="Control+s Meta+s" title="保存 PPTX (Ctrl/⌘ + S)"><span data-icon="save"></span>保存</button>
             <button id="download" type="button" title="下载 PPTX">下载</button>
             <button id="open-example" type="button" title="打开示例演示文稿">示例</button>
             <button id="language" type="button" title="切换到英文" lang="en">English</button>
@@ -430,10 +431,11 @@
           <div class="file-commands">
             <button type="button" id="file-new"><span data-icon="file"></span>新建</button>
             <button type="button" id="file-open"><span data-icon="upload"></span>打开</button>
-            <button type="button" id="file-save"><span data-icon="save"></span>保存草稿</button>
+            <button type="button" id="file-save-pptx" title="保存 PPTX (Ctrl/⌘ + S)"><span data-icon="save"></span>保存</button>
           </div>
           <div class="auto-save">
             <label><input type="checkbox" id="auto-save" checked>自动保存到此浏览器</label>
+            <button type="button" id="file-save">保存草稿</button>
             <span id="draft-state" role="status"></span>
           </div>
           <form id="save-as">
@@ -709,6 +711,7 @@
             <textarea id="speaker-notes" placeholder="单击此处添加备注" aria-label="演讲者备注"></textarea>
             <button id="close-notes" type="button" class="icon-button" title="关闭备注" aria-label="关闭备注"><span data-icon="close"></span></button>
           </section>
+          <div id="save-feedback" role="status" hidden></div>
           <div id="draft-hint" hidden>
             <span></span><button type="button" id="recover-draft">恢复草稿</button>
             <button type="button" id="dismiss-draft" aria-label="暂不恢复" title="暂不恢复">×</button>
