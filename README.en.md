@@ -1,12 +1,24 @@
 # OwlOffice Slide
 
-**[Live Demo](https://jenson-zhang-linghao.github.io/OwlOffice-slide-web/?lang=en)** · [Browse](https://jenson-zhang-linghao.github.io/OwlOffice-slide-web/?mode=browse&lang=en) · [npm](https://www.npmjs.com/package/@owloffice/slide) · [简体中文](README.md) · English
+[简体中文](https://github.com/jenson-zhang-Linghao/OwlOffice-slide-web#readme) · English · [npm](https://www.npmjs.com/package/@owloffice/slide)
 
 OwlOffice Slide is a browser-based presentation editor. Drop in a PPTX file, edit your slides, present them, and download a new PPTX. The browser handles parsing, rendering, and export locally without a backend.
 
-![OwlOffice Slide showing the FORMA sample presentation, slide thumbnails and Home ribbon in English](docs/slide-en.png)
+## Live demo
 
-## Browse mode
+**[Open editor](https://jenson-zhang-linghao.github.io/OwlOffice-slide-web/?lang=en)** · **[Browse slides](https://jenson-zhang-linghao.github.io/OwlOffice-slide-web/?mode=browse&lang=en)**
+
+Click either screenshot to try the five-slide sample, or drop in a local presentation.
+
+## Product screenshots
+
+### Editor
+
+[![Editing slides with the Home ribbon, Browse button and thumbnails](https://raw.githubusercontent.com/jenson-zhang-Linghao/OwlOffice-slide-web/main/docs/slide-en.png)](https://jenson-zhang-linghao.github.io/OwlOffice-slide-web/?lang=en)
+
+### Browse mode
+
+[![Browsing a slide with thumbnails, search and slide show controls](https://raw.githubusercontent.com/jenson-zhang-Linghao/OwlOffice-slide-web/main/docs/browse-en.png)](https://jenson-zhang-linghao.github.io/OwlOffice-slide-web/?mode=browse&lang=en)
 
 Choose **Browse** to hide editing tools. Navigate with thumbnails or arrow keys, find text, zoom, or start a slide show. Select **Exit Browse** or press Esc to resume editing on the same slide with undo history intact. During a slide show, Esc ends the show first.
 
@@ -42,7 +54,7 @@ document.querySelector('#file').onchange = async event => {
 - `await viewer.exportFile()` returns a `File` for the open PPTX. Embedded instances leave draft storage to the host. Call `viewer.destroy()` on unmount.
 - Each instance uses its own same-origin iframe. Styles, scripts, and the blank template are bundled. The host page's content security policy must allow inline scripts and styles.
 
-## Quick start
+## Run locally
 
 Use Node.js 22.12+ and npm. Run these commands in the project directory.
 
@@ -51,7 +63,7 @@ npm ci
 npm run dev
 ```
 
-Open the URL printed in the terminal in a modern browser. Try the bundled [FORMA sample presentation](public/forma.pptx), choose **Open** for a local file, or select **New** to start with a blank slide.
+Open the URL printed in the terminal in a modern browser. Try the bundled [FORMA sample presentation](https://jenson-zhang-linghao.github.io/OwlOffice-slide-web/forma.pptx), choose **Open** for a local file, or select **New** to start with a blank slide.
 
 Select **English** or **简体中文** in the top bar to switch languages without reopening the presentation. The browser remembers your choice. You can also append `?lang=en` or `?lang=zh-CN` to the URL. The presentation text stays in its original language.
 
@@ -77,4 +89,4 @@ npm run build
 npm run preview
 ```
 
-The editor uses TypeScript, Vite, Canvas, and JSZip. Production builds go to `dist/`. See the [OwlOffice Word Metafile License](public/owloffice-word-metafile-license.txt) for the metafile rendering code.
+The editor uses TypeScript, Vite, Canvas, and JSZip. Production builds go to `dist/`. See the [OwlOffice Word Metafile License](https://github.com/jenson-zhang-Linghao/OwlOffice-slide-web/blob/main/public/owloffice-word-metafile-license.txt) for the metafile rendering code.

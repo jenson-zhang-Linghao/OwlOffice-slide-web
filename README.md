@@ -1,12 +1,24 @@
 # OwlOffice Slide
 
-**[在线体验](https://jenson-zhang-linghao.github.io/OwlOffice-slide-web/?lang=zh-CN)** · [浏览模式](https://jenson-zhang-linghao.github.io/OwlOffice-slide-web/?mode=browse&lang=zh-CN) · [npm](https://www.npmjs.com/package/@owloffice/slide) · 简体中文 · [English](README.en.md)
+简体中文 · [English](https://github.com/jenson-zhang-Linghao/OwlOffice-slide-web/blob/main/README.en.md) · [npm](https://www.npmjs.com/package/@owloffice/slide)
 
 OwlOffice Slide 是一款在浏览器中运行的幻灯片编辑器。拖入 PPTX 文件即可编辑、放映，再下载为 PPTX。文件解析、渲染和导出都在本机完成，无需后端服务。
 
-![OwlOffice Slide 中文编辑界面，展示 FORMA 示例文稿、幻灯片缩略图和开始工具栏](docs/slide-zh.png)
+## 在线 Demo
 
-## 浏览模式
+**[在线编辑](https://jenson-zhang-linghao.github.io/OwlOffice-slide-web/?lang=zh-CN)** · **[浏览演示](https://jenson-zhang-linghao.github.io/OwlOffice-slide-web/?mode=browse&lang=zh-CN)**
+
+点击截图即可进入对应模式。可以直接体验内置的 5 页示例，也可以拖入本地文稿。
+
+## 产品截图
+
+### 编辑模式
+
+[![OwlOffice Slide 中文编辑界面，包含开始工具栏、浏览入口和幻灯片缩略图](https://raw.githubusercontent.com/jenson-zhang-Linghao/OwlOffice-slide-web/main/docs/slide-zh.png)](https://jenson-zhang-linghao.github.io/OwlOffice-slide-web/?lang=zh-CN)
+
+### 浏览模式
+
+[![OwlOffice Slide 浏览界面，显示幻灯片、缩略图和查找工具](https://raw.githubusercontent.com/jenson-zhang-Linghao/OwlOffice-slide-web/main/docs/browse-zh.png)](https://jenson-zhang-linghao.github.io/OwlOffice-slide-web/?mode=browse&lang=zh-CN)
 
 点击顶部「浏览」收起编辑工具。使用缩略图、方向键、查找、缩放和全屏放映查看文稿。点击「退出浏览」或按 Esc 返回编辑，保留当前页和撤销记录。放映中按 Esc 会先结束放映。
 
@@ -42,7 +54,7 @@ document.querySelector('#file').onchange = async event => {
 - `await viewer.exportFile()` 返回当前 PPTX 的 `File`。嵌入版不自动保存草稿，宿主需自行保存。卸载时调用 `viewer.destroy()`。
 - 组件使用独立的同源 iframe，包含样式、脚本和空白模板，可同时挂载多个实例。页面的内容安全策略需允许组件运行内联脚本和样式。
 
-## 快速开始
+## 本地运行
 
 使用 Node.js 22.12+ 和 npm，在项目目录运行以下命令。
 
@@ -51,7 +63,7 @@ npm ci
 npm run dev
 ```
 
-在现代浏览器中打开终端显示的地址，试用内置的 [FORMA 示例文稿](public/forma.pptx)。也可以点击「打开」选择本地文件，或点击「新建」从空白页开始。
+在现代浏览器中打开终端显示的地址，试用内置的 [FORMA 示例文稿](https://jenson-zhang-linghao.github.io/OwlOffice-slide-web/forma.pptx)。也可以点击「打开」选择本地文件，或点击「新建」从空白页开始。
 
 点击顶部的 **English** 或 **简体中文** 即可切换界面语言，无需重新打开文稿。浏览器会记住上次选择。也可以在网址末尾加上 `?lang=en` 或 `?lang=zh-CN` 指定语言。切换语言会保留幻灯片原文。
 
@@ -77,4 +89,4 @@ npm run build
 npm run preview
 ```
 
-项目使用 TypeScript、Vite、Canvas 和 JSZip。生产构建输出到 `dist/`。图元文件渲染代码的许可说明见 [OwlOffice Word Metafile License](public/owloffice-word-metafile-license.txt)。
+项目使用 TypeScript、Vite、Canvas 和 JSZip。生产构建输出到 `dist/`。图元文件渲染代码的许可说明见 [OwlOffice Word Metafile License](https://github.com/jenson-zhang-Linghao/OwlOffice-slide-web/blob/main/public/owloffice-word-metafile-license.txt)。
