@@ -23,7 +23,8 @@ import { drawIcons } from './icons';
 import { inputBytes, presentationFormat, presentationName } from './slide-input';
 import type { Frame, Point, Presentation, Shape, SlideObject } from './model';
 import { DesignTools } from './design-tools';
-import { changeLayoutTree, clearLinkedBackgrounds, layoutActions, toggleMasterFollow, type LayoutAction } from './master-design';
+import { changeLayoutTree, changeMasterTree, clearLinkedBackgrounds, correspondingLayout, layoutActions,
+  masterActions, toggleMasterFollow, type LayoutAction } from './master-design';
 import { applyLayout, backgroundPlacement, canAddPlaceholder, centeredCrop, createLayoutPlaceholder,
   pasteLayoutPlaceholder, slideFromLayout, syncLayoutPlaceholders, withBackground, type LayoutRole } from './slide-design';
 import type { ThemePreset } from './themes';
@@ -71,6 +72,8 @@ const slideMenu = byId('slide-menu');
 const layoutMenu = byId('layout-menu');
 const placeholderMenu = byId('placeholder-menu');
 const placeholderButtons = placeholderMenu.querySelectorAll<HTMLButtonElement>('[data-placeholder]');
+const masterButtons = document.querySelectorAll<HTMLButtonElement>('[data-master-action]');
+const masterPicker = byId<HTMLSelectElement>('switch-master');
 const layoutButtons = document.querySelectorAll<HTMLButtonElement>('[data-layout-action]');
 const sectionForm = byId<HTMLFormElement>('section-form');
 const sectionInput = byId<HTMLInputElement>('section-name');
@@ -404,7 +407,7 @@ function populateThumbnails(doc: Presentation) {
       badge.textContent = usage;
       button.replaceChildren(preview, caption, badge);
       button.onclick = () => selectPage(index);
-      button.ondblclick = () => runLayoutAction('rename');
+      button.ondblclick = () => runLayoutAction('rename', root);
       thumbnails.append(button);
       thumbButtons.push(button);
     } else rail.add(button, doc.slides, index);
@@ -657,9 +660,18 @@ function syncEditorControls() {
       button.disabled = !enabled || !available;
       button.title = !available && button.dataset.placeholder === 'title' ? t('此版式已有标题占位符。') : '';
     }
+    const root = slide?.design?.kind === 'master';
+    const master = masterActions(editor.document.slides, page);
+    for (const button of masterButtons) {
+      const action = button.dataset.masterAction as LayoutAction;
+      button.hidden = !root && action !== 'add';
+      button.disabled = !enabled || !master[action];
+      button.title = action === 'delete' && !master.delete ? t('无法删除正在使用或仅剩的母版。') : '';
+    }
     const actions = layoutActions(editor.document.slides, page);
     for (const button of layoutButtons) {
       const action = button.dataset.layoutAction as LayoutAction;
+      button.hidden = root && action !== 'add';
       button.disabled = !enabled || !actions[action];
       button.title = action === 'delete' && !actions.delete ? t('无法删除正在使用或仅剩的版式。') : '';
     }
@@ -685,6 +697,7 @@ function syncEditorControls() {
     trigger.disabled = !enabled || saving === editor || (!masterMode && !currentMaster());
   }
   design.sync(deck, slide, editor?.source.layouts, enabled && saving !== editor && !!editor?.source.themeParts.length);
+  syncMasterPicker();
 }
 
 function syncAlignment(count: number) {
@@ -1034,8 +1047,86 @@ function slideActions(index: number | undefined): Record<SlideAction, boolean> {
   };
 }
 
+function syncMasterPicker() {
+  const session = editor;
+  const layouts = session?.source.layouts ?? [];
+  const owners = new Map(layouts.map(l => [l.masterPart, l.masterName]));
+  masterPicker.hidden = !!masterMode || owners.size < 2;
+  byId('master-name').hidden = !masterPicker.hidden;
+  if (masterPicker.hidden || !session) return;
+  masterPicker.disabled = !canEdit() || !!saving;
+  const targets = rail.targets(page);
+  masterPicker.title = t('切换所选 {0} 张幻灯片的母版', targets.length);
+  const selected = new Set(targets.map(i => {
+    const part = session.document.slides[i]?.layoutPart;
+    return layouts.find(l => l.part === part)?.masterPart ?? session.source.masterPart;
+  }));
+  const options = [...owners].map(([part, name], i) => new Option((i + 1) + ' · ' + name, part));
+  if (selected.size > 1) {
+    const mixed = new Option(t('多套母版'), '');
+    mixed.disabled = true;
+    options.unshift(mixed);
+  }
+  masterPicker.replaceChildren(...options);
+  masterPicker.value = selected.size === 1 ? [...selected][0] ?? '' : '';
+}
+
+masterPicker.onchange = () => {
+  const owner = masterPicker.value;
+  if (!owner || !editor) return;
+  const layouts = editor.source.layouts;
+  void switchLayouts(current => current?.masterPart === owner ? undefined : correspondingLayout(layouts, owner, current));
+};
+
+// Resolve inherited styles through the normal package reader. Commit all selected pages as one undo step.
+async function switchLayouts(target: (current?: SlideLayout) => SlideLayout | undefined) {
+  if (!editor || masterMode || !canEdit() || saving) return;
+  inlineText.finish();
+  crop.finish(true);
+  selector.cancelGesture();
+  const session = editor, index = page, selected = rail.targets(page);
+  const slides = session.document.slides.slice();
+  const changes = new Map<number, string>();
+  for (const i of selected) {
+    const current = session.source.layouts.find(l => l.part === slides[i].layoutPart);
+    const next = target(current);
+    if (!next) continue;
+    slides[i] = applyLayout(slides[i], next);
+    changes.set(i, next.part);
+  }
+  if (!changes.size) return;
+  loading = updatingDesign = true;
+  byId('loading').hidden = false;
+  byId('notice').hidden = true;
+  stage.setAttribute('aria-busy', 'true');
+  syncControls();
+  try {
+    const { writePptx } = await import('./pptx-write');
+    const blob = await writePptx({ ...session.document, slides }, session.source);
+    const result = await readPptxDocument(await blob.arrayBuffer());
+    for (const [i, part] of changes) {
+      if (result.source.slides[i]?.original.layoutPart !== part) throw new Error(t('无法切换幻灯片母版。'));
+    }
+    session.rebase(index, result.source);
+    homeText.resetDocumentFonts();
+    refreshDocument(index, false, selected);
+  } catch (error) {
+    showError(error instanceof Error ? error.message : t('无法切换幻灯片母版。'));
+  } finally {
+    loading = updatingDesign = false;
+    byId('loading').hidden = true;
+    stage.setAttribute('aria-busy', 'false');
+    syncControls();
+    selector.draw();
+  }
+}
+
 function chooseLayout(layout: SlideLayout, insert: boolean) {
   if (!editor || !canEdit() || !editor.source.layouts.includes(layout)) return;
+  if (!insert && (rail.targets(page).length > 1 || currentMaster() !== layout.masterPart)) {
+    void switchLayouts(() => layout);
+    return;
+  }
   inlineText.finish();
   const slides = editor.document.slides.slice();
   if (insert) slides.splice(page + 1, 0, { ...slideFromLayout(layout), section: slides[page].section });
@@ -1104,8 +1195,12 @@ async function updateDesign(action: 'enter' | 'apply' | 'cancel' | ThemePreset) 
       const result = await readPptxDocument(await blob.arrayBuffer());
       if (masterMode) {
         // The normal reader can skip damaged unused layouts. Reject a partial master commit.
-        const expected = session.document.slides.filter(s => s.design?.kind === 'layout').length;
-        if (result.source.layouts.length < expected) throw new Error(t('无法保存幻灯片母版。'));
+        for (const master of session.document.slides.filter(s => s.design?.kind === 'master')) {
+          const owner = master.design!.owner;
+          const expected = session.document.slides.filter(s => s.design?.kind === 'layout' && s.design.owner === owner);
+          const actual = result.source.layouts.filter(l => l.masterPart === owner);
+          if (actual.length < expected.length) throw new Error(t('无法保存幻灯片母版。'));
+        }
       }
       parent.rebase(index, result.source);
     }
@@ -1141,29 +1236,32 @@ byId<HTMLInputElement>('follow-master').onchange = event => {
   refreshDocument(page, true);
 };
 
-function runLayoutAction(action: LayoutAction, name?: string) {
+function runLayoutAction(action: LayoutAction, master = false, name?: string) {
   if (layoutMenu.matches(':popover-open')) layoutMenu.hidePopover();
-  if (!masterMode || !editor || !canEdit() || !layoutActions(editor.document.slides, page)[action]) return;
+  const actions = master ? masterActions : layoutActions;
+  if (!masterMode || !editor || !canEdit() || !actions(editor.document.slides, page)[action]) return;
   inlineText.finish();
   const slide = editor.document.slides[page];
   if (action === 'rename' && name === undefined) {
     if (!showThumbnails.checked) showThumbnails.click();
     sectionForm.hidden = false;
-    byId('section-label').textContent = t('重命名版式');
+    byId('section-label').textContent = master ? t('重命名母版') : t('重命名版式');
     sectionInput.value = slide.name;
     sectionInput.focus();
     sectionInput.select();
     sectionForm.onsubmit = event => {
       event.preventDefault();
-      if (sectionInput.value.trim()) runLayoutAction('rename', sectionInput.value.trim());
+      if (sectionInput.value.trim()) runLayoutAction('rename', master, sectionInput.value.trim());
     };
     return;
   }
   if (action === 'rename' && name === slide.name) return byId('cancel-section').click();
-  const change = changeLayoutTree(editor.document.slides, page, action, name);
+  const change = master
+    ? changeMasterTree(editor.document.slides, page, action, editor.source, editor.document, name)
+    : changeLayoutTree(editor.document.slides, page, action, name);
   if (!change) {
     if (action === 'rename') {
-      showError(t('版式名称已存在。'));
+      showError(master ? t('母版名称已存在。') : t('版式名称已存在。'));
       sectionInput.select();
     }
     return;
@@ -1199,6 +1297,9 @@ for (const button of placeholderButtons) {
   };
 }
 
+for (const button of masterButtons) {
+  button.onclick = () => runLayoutAction(button.dataset.masterAction as LayoutAction, true);
+}
 for (const button of layoutButtons) {
   button.onclick = () => runLayoutAction(button.dataset.layoutAction as LayoutAction);
 }
@@ -1210,13 +1311,13 @@ function openLayoutMenu(index: number, x: number, y: number) {
   layoutMenu.showPopover();
   layoutMenu.style.left = Math.max(4, Math.min(x, innerWidth - layoutMenu.offsetWidth - 6)) + 'px';
   layoutMenu.style.top = Math.max(4, Math.min(y, innerHeight - layoutMenu.offsetHeight - 6)) + 'px';
-  layoutMenu.querySelector<HTMLButtonElement>('button:enabled')?.focus({ preventScroll: true });
+  layoutMenu.querySelector<HTMLButtonElement>('button:enabled:not([hidden])')?.focus({ preventScroll: true });
 }
 layoutMenu.onkeydown = event => {
   event.stopPropagation();
   if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return;
   event.preventDefault();
-  const buttons = Array.from(layoutMenu.querySelectorAll<HTMLButtonElement>('button:enabled'));
+  const buttons = Array.from(layoutMenu.querySelectorAll<HTMLButtonElement>('button:enabled:not([hidden])'));
   const i = buttons.indexOf(document.activeElement as HTMLButtonElement);
   buttons[(i + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length]?.focus();
 };
@@ -1731,12 +1832,14 @@ thumbnails.addEventListener('keydown', (event) => {
   const index = thumbButtons.indexOf(event.target as HTMLButtonElement);
   if (index < 0) return;
   if (masterMode) {
+    const root = thumbButtons[index].dataset.design === 'master';
+    if (index !== page) selectPage(index);
     if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
       const bounds = thumbButtons[index].getBoundingClientRect();
       openLayoutMenu(index, bounds.right, bounds.top);
-    } else if (event.key === 'F2') runLayoutAction('rename');
-    else if (event.key === 'Delete' || event.key === 'Backspace') runLayoutAction('delete');
-    else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'd') runLayoutAction('duplicate');
+    } else if (event.key === 'F2') runLayoutAction('rename', root);
+    else if (event.key === 'Delete' || event.key === 'Backspace') runLayoutAction('delete', root);
+    else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'd') runLayoutAction('duplicate', root);
     else return;
     event.preventDefault();
     event.stopPropagation();

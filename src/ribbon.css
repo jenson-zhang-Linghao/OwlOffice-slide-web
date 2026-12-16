@@ -549,3 +549,8 @@
   .quick-access > #open-example { display: none; }
   #app[data-browsing] .quick-access button { font-size: 11px; }
 }
+
+#switch-master { font: inherit; color: #234a7e; background: #fff; width: 152px; height: 26px; padding: 1px 5px; border: 1px solid #bdcada; border-radius: 3px; }
+#switch-master:enabled:hover { border-color: #6b96c7; }
+#panel-design #layout-tools > .ribbon-group-body { gap: 3px; }
+#layout-tools .ribbon-stack button { padding-inline: 5px; }

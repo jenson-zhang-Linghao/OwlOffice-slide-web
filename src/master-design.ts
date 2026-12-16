@@ -1,5 +1,6 @@
 import type { EditableSlide } from './edit-session';
-import type { PptxSource } from './pptx';
+import type { PptxSource, SlideLayout } from './pptx';
+import { createLayoutPlaceholder, type LayoutRole } from './slide-design';
 import { t } from './i18n';
 
 // The inherited layers are previews, never selectable objects or local XML.
@@ -88,4 +89,84 @@ export function clearLinkedBackgrounds(pages: EditableSlide[], source: PptxSourc
     if (!(part && layouts.has(part)) && !(owner && masters.has(owner))) return slide;
     return { ...slide, backgroundOverride: null, customBackground: false, background: undefined };
   });
+}
+
+export function masterActions(slides: EditableSlide[], index: number) {
+  const node = slides[index]?.design;
+  const root = node?.kind === 'master';
+  const removable = root && !node.uses && slides.some(s => s.design?.kind === 'master' && s.design.owner !== node.owner)
+    && !slides.some(s => s.design?.owner === node.owner && s.design.uses);
+  return { add: !!node, duplicate: root, rename: root, delete: removable };
+}
+
+function starterLayouts(master: EditableSlide, size: { width: number; height: number }) {
+  const make = (type: string, name: string, roles: LayoutRole[]): EditableSlide => {
+    const item: EditableSlide = { name, fontPalette: master.fontPalette, omitted: 0, objects: [],
+      design: { kind: 'layout', owner: master.design!.owner, uses: 0, overrides: 0,
+        layoutType: type, titleLayout: type === 'title' } };
+    for (const role of roles) {
+      const shape = createLayoutPlaceholder(item, role, size)!;
+      if (type === 'title') shape.frame.y = size.height * (role === 'title' ? 0.32 : 0.51);
+      if (role === 'body') Object.assign(shape.frame, { y: size.height * 0.24, width: size.width * 0.88, height: size.height * 0.64 });
+      item.objects.push(shape);
+    }
+    return item;
+  };
+  return [make('title', t('标题幻灯片'), ['title', 'subTitle']), make('obj', t('标题和内容'), ['title', 'body']),
+    make('blank', t('空白'), [])];
+}
+
+export function changeMasterTree(slides: EditableSlide[], index: number, action: LayoutAction, source: PptxSource,
+  size: { width: number; height: number }, name?: string) {
+  if (!masterActions(slides, index)[action]) return;
+  const roots = slides.filter(s => s.design?.kind === 'master');
+  const current = roots.find(s => s.design!.owner === slides[index].design!.owner)!;
+  const family = slides.filter(s => s.design?.owner === current.design!.owner);
+  const start = slides.indexOf(current);
+  const result = slides.slice();
+  if (action === 'delete') {
+    result.splice(start, family.length);
+    return { slides: result, index: start < result.length ? start : result.indexOf(roots.at(-2)!) };
+  }
+  const names = new Set(roots.map(s => s.name));
+  if (action === 'rename') {
+    const next = name?.trim();
+    if (!next || names.has(next)) return;
+    result[start] = { ...current, name: next };
+    return { slides: result, index: start };
+  }
+  const base = action === 'duplicate' ? t('{0} 副本', current.name) : t('新建母版');
+  let label = base;
+  for (let n = 2; names.has(label); n++) label = base + ' ' + n;
+  // Reserve even deleted originals: a pending copy may still need their XML.
+  const used = new Set([...source.slides.map(s => s.part), ...roots.map(s => s.design!.owner)]);
+  const prefix = source.mainPart.slice(0, source.mainPart.lastIndexOf('/') + 1) + 'slideMasters/slideMaster';
+  let n = 1;
+  while (used.has(prefix + n + '.xml')) n++;
+  const owner = prefix + n + '.xml';
+  const next = start + family.length;
+  if (action === 'duplicate') {
+    // Inherit immutable objects and the original package paths, but never the donor's page bindings.
+    const copies = family.map(s => ({ ...s, name: s === current ? label : s.name, duplicate: true as const,
+      suspendedBackground: undefined, design: { ...s.design!, owner, uses: 0, overrides: 0, follow: false } }));
+    result.splice(next, 0, ...copies);
+  } else {
+    // Reuse theme and text styles only. Never inherit the donor's artwork or background.
+    const donor = current.source!;
+    const original: EditableSlide = { name: label, objects: [], omitted: 0, fontPalette: donor.original.fontPalette,
+      masterTheme: donor.original.masterTheme, bodyLevels: donor.original.bodyLevels,
+      design: { kind: 'master', owner, uses: 0, overrides: 0, freshMaster: true } };
+    const master = { ...original, source: { ...donor, original }, duplicate: true as const,
+      masterTheme: current.masterTheme, bodyLevels: current.bodyLevels };
+    result.splice(next, 0, master, ...starterLayouts(master, size));
+  }
+  return { slides: result, index: next };
+}
+
+export function correspondingLayout(layouts: SlideLayout[], owner: string, current?: SlideLayout) {
+  const choices = layouts.filter(l => l.masterPart === owner);
+  return choices.find(l => l.type === current?.type && l.name === current.name)
+    ?? choices.find(l => l.name === current?.name)
+    ?? choices.find(l => l.type === current?.type)
+    ?? choices.find(l => l.type === 'blank') ?? choices[0];
 }

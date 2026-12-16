@@ -193,7 +193,9 @@
             <div class="ribbon-group-body">
               <button id="design-layout" type="button" class="ribbon-large" popovertarget="layout-gallery" aria-controls="layout-gallery" aria-expanded="false"><span data-icon="slide-layout"></span><span>版式 <span class="ribbon-caret"></span></span></button>
               <button type="button" class="ribbon-large" data-edit-master title="编辑当前母版的公共图形与背景"><span data-icon="slide-layout"></span><span class="master-action">幻灯片母版</span></button>
-              <div class="design-current"><span id="master-name"></span><strong id="layout-name"></strong></div>
+              <div class="design-current"><span id="master-name"></span>
+                <select id="switch-master" aria-label="切换母版" title="切换母版" hidden></select>
+                <strong id="layout-name"></strong></div>
               <div id="master-scope" hidden>
                 <strong id="master-summary"></strong>
                 <label title="关闭母版视图时，移除关联页及其所用版式的独立背景。其他母版不受影响。">
@@ -213,11 +215,17 @@
           <section class="ribbon-group" id="layout-tools" aria-label="管理版式" hidden>
             <div class="ribbon-group-body">
               <div class="ribbon-group-body ribbon-stack">
+                <button type="button" data-master-action="add"><span data-icon="add-slide"></span>新建母版</button>
                 <button type="button" data-layout-action="add"><span data-icon="add-slide"></span>新建版式</button>
-                <button type="button" data-layout-action="duplicate"><span data-icon="stack"></span>复制版式</button>
               </div>
               <div class="ribbon-group-body ribbon-stack">
+                <button type="button" data-master-action="duplicate"><span data-icon="stack"></span>复制母版</button>
+                <button type="button" data-master-action="rename"><span data-icon="text"></span>重命名母版</button>
+                <button type="button" data-layout-action="duplicate"><span data-icon="stack"></span>复制版式</button>
                 <button type="button" data-layout-action="rename"><span data-icon="text"></span>重命名版式</button>
+              </div>
+              <div class="ribbon-group-body ribbon-stack">
+                <button type="button" data-master-action="delete"><span data-icon="delete-slide"></span>删除母版</button>
                 <button type="button" data-layout-action="delete"><span data-icon="delete-slide"></span>删除版式</button>
               </div>
             </div>
@@ -707,6 +715,11 @@
           </form>
           <div id="thumbnails" class="thumbnails"></div>
           <div id="layout-menu" class="slide-menu" popover role="menu" aria-label="管理版式">
+            <button type="button" role="menuitem" data-master-action="add"><span data-icon="add-slide"></span>新建母版</button>
+            <button type="button" role="menuitem" data-master-action="duplicate"><span data-icon="stack"></span>复制母版</button>
+            <button type="button" role="menuitem" data-master-action="rename"><span data-icon="text"></span>重命名母版</button>
+            <button type="button" role="menuitem" data-master-action="delete"><span data-icon="delete-slide"></span>删除母版</button>
+            <hr role="separator">
             <button type="button" role="menuitem" data-layout-action="add"><span data-icon="add-slide"></span>新建版式</button>
             <button type="button" role="menuitem" data-layout-action="duplicate"><span data-icon="stack"></span>复制版式</button>
             <button type="button" role="menuitem" data-layout-action="rename"><span data-icon="text"></span>重命名版式</button>

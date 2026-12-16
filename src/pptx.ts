@@ -409,7 +409,7 @@ export async function readMasterSource(source: PptxSource, part: string, pages: 
         background: layout.customBackground ? layout.background : master.background, customBackground: layout.customBackground,
         masterObjects: master.objects, objects, omitted: layout.omitted,
         design: { kind: 'layout', owner, uses: linked.length, overrides: linked.filter(p => p.customBackground).length,
-          footers: footer.values, titleLayout: layout.type === 'title', footerBoxes: footer.boxes,
+          footers: footer.values, titleLayout: layout.type === 'title', layoutType: layout.type, footerBoxes: footer.boxes,
           reservedIndices: [...new Set([...layout.reservedIndices, ...occupied])] },
       } });
     }
@@ -453,7 +453,12 @@ export async function readPptxDocument(data: ArrayBuffer): Promise<{ presentatio
   }));
   const firstLayout = await pack.related(slides[0].part, 'slideLayout');
   const masterPart = firstLayout && await pack.related(firstLayout, 'slideMaster') || await pack.related(mainPart, 'slideMaster');
-  const masters = new Set([...relationships.values()].filter(item => item.type === 'slideMaster').map(item => item.target));
+  const orderedMasters = children(child(presentation, 'sldMasterIdLst'), 'sldMasterId').flatMap(node => {
+    const link = relationships.get(relationshipId(node) ?? '');
+    return link?.type === 'slideMaster' ? [link.target] : [];
+  });
+  const masters = new Set([...orderedMasters, ...[...relationships.values()]
+    .filter(item => item.type === 'slideMaster').map(item => item.target)]);
   if (masterPart) masters.add(masterPart);
   const layouts: SlideLayout[] = [];
   const themeParts = new Set<string>();

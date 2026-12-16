@@ -1445,7 +1445,8 @@ test('a binary PowerPoint 97–2003 file opens with slides, images and per-slide
   assert.ok(slides.every(s => !s.hidden && !s.omitted));
 });
 
-const { changeLayoutTree, inheritMasterDesign, layoutActions, toggleMasterFollow, clearLinkedBackgrounds } =
+const { changeLayoutTree, inheritMasterDesign, layoutActions, toggleMasterFollow, clearLinkedBackgrounds,
+  masterActions, changeMasterTree, correspondingLayout } =
   await server.ssrLoadModule('/src/master-design.ts');
 
 function designNode(owner, part, uses = 0, overrides = 0) {
@@ -1915,4 +1916,91 @@ test('slide fields retain formatting and update on duplicate, undo, redo and lay
   const hidden = applyLayout(initial, title);
   assert.equal(hidden.objects.length, 0);
   assert.equal(applyLayout(hidden, withNumber).objects.length, 1);
+});
+
+function masterTreeFixture() {
+  const a = 'ppt/slideMasters/slideMaster1.xml', b = 'ppt/slideMasters/slideMaster2.xml';
+  const nodes = [designNode(a, a, 2), designNode(a, 'cover', 1), designNode(a, 'content', 1),
+    designNode(b, b), designNode(b, 'other')];
+  const source = { mainPart: 'ppt/presentation.xml', slides: nodes.map(n => n.source) };
+  const change = (items, index, action, name) => changeMasterTree(items, index, action, source, slide, name);
+  return { nodes, source, change };
+}
+
+test('new masters start clean with three sized layouts, separate names and reserved part paths', () => {
+  const { nodes, change } = masterTreeFixture();
+  nodes[0].objects = [textShape('private')];
+  nodes[0].background = { kind: 'solid', color: '#115588' };
+  nodes[0].bodyLevels = inheritedBody().body.levels;
+  const reduced = change(nodes, 3, 'delete');
+  const added = change(reduced.slides, 1, 'add');
+  assert.equal(added.index, 3);
+  const [root, title, body, blank] = added.slides.slice(3);
+  assert.equal(root.design.owner, 'ppt/slideMasters/slideMaster3.xml');
+  assert.equal(root.background, undefined);
+  assert.deepEqual(root.objects, []);
+  assert.equal(root.bodyLevels, nodes[0].bodyLevels);
+  assert.equal(root.design.freshMaster, true);
+  assert.deepEqual([title, body, blank].map(l => l.design.layoutType), ['title', 'obj', 'blank']);
+  assert.deepEqual(title.objects.map(o => o.placeholder.role), ['title', 'subTitle']);
+  assert.deepEqual(body.objects.map(o => o.placeholder.role), ['title', 'body']);
+  assert.equal(body.objects[1].frame.width, 880);
+  assert.equal(blank.objects.length, 0);
+  assert.equal(change(added.slides, 3, 'rename', nodes[0].name), undefined);
+  const next = change(added.slides, 3, 'add');
+  assert.notEqual(next.slides[next.index].name, root.name);
+});
+
+test('duplicating a master includes draft layouts, local artwork and pending theme changes without page bindings', () => {
+  const { nodes, change } = masterTreeFixture();
+  const expanded = changeLayoutTree(nodes, 0, 'add').slides;
+  expanded[0].objects = [textShape('Brand')];
+  expanded[0].masterTheme = themeFixture().read();
+  expanded[0].footerEdit = { sldNum: true };
+  expanded[1].design.follow = true;
+  const copy = change(expanded, 0, 'duplicate');
+  const family = copy.slides.slice(copy.index, copy.index + 4);
+  assert.equal(copy.index, 4);
+  assert.equal(family[0].objects, expanded[0].objects);
+  assert.equal(family[0].masterTheme, expanded[0].masterTheme);
+  assert.equal(family[0].footerEdit.sldNum, true);
+  assert.equal(family[1].source, expanded[1].source);
+  assert.equal(family[3].source, undefined);
+  assert.ok(family.every(n => n.duplicate && n.design.owner === family[0].design.owner && !n.design.uses && !n.design.follow));
+  assert.notEqual(family[0].design.owner, expanded[0].design.owner);
+  const renamed = change(copy.slides, copy.index, 'rename', '  Regional  ');
+  assert.equal(renamed.slides[copy.index].name, 'Regional');
+  assert.deepEqual(change(renamed.slides, copy.index, 'delete').slides, expanded);
+});
+
+test('protect used and last master families and undo a whole family in one step', () => {
+  const { nodes, source, change } = masterTreeFixture();
+  assert.equal(change(nodes, 0, 'delete'), undefined);
+  assert.equal(masterActions(nodes, 1).duplicate, false);
+  assert.equal(masterActions(nodes.slice(3), 0).delete, false);
+  const reduced = change(nodes, 3, 'delete');
+  assert.equal(reduced.index, 0);
+  const session = new EditSession(slide, source);
+  session.apply(3, reduced.slides);
+  assert.equal(session.document.slides.length, 3);
+  assert.equal(session.undo(0), 3);
+  assert.equal(session.document.slides.length, 5);
+  session.redo(3);
+  assert.equal(session.document.slides.length, 3);
+});
+
+test('switching masters prefers equivalent layouts and falls back to a blank slide without dropping text', () => {
+  const make = (part, type, name) => ({ ...layout(part, []), type, name, masterPart: 'B' });
+  const target = [make('cover', 'title', 'Cover'), make('blank', 'blank', 'Blank'),
+    make('chart', 'cust', 'Chart'), make('team', 'cust', 'Team')];
+  const current = { type: 'cust', name: 'Team', masterPart: 'A' };
+  assert.equal(correspondingLayout(target, 'B', current).part, 'team');
+  assert.equal(correspondingLayout(target, 'B', { type: 'title' }).part, 'cover');
+  assert.equal(correspondingLayout(target, 'missing', current), undefined);
+  const fallback = correspondingLayout(target, 'B', { type: 'obj' });
+  assert.equal(fallback.part, 'blank');
+  const original = { ...textShape('Keep this text'), placeholder: { role: 'body', index: 1 }, editableText: true };
+  const next = applyLayout({ objects: [original], layoutPart: 'old' }, fallback);
+  assert.equal(objectText(next.objects[0]), 'Keep this text');
+  assert.equal(next.objects[0].placeholder, undefined);
 });

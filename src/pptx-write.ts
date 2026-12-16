@@ -1029,7 +1029,7 @@ async function copySlideParts(zip: JSZip, types: Element, sourcePart: string, sl
       const type = originalType.cloneNode() as Element;
       type.setAttribute('PartName', '/' + to);
       types.append(type);
-    } else if (to === slidePart) override(types, to, to.includes('/slideLayouts/') ? 'slideLayout' : 'slide');
+    } else if (to === slidePart) override(types, to, to.includes('/slideMasters/') ? 'slideMaster' : to.includes('/slideLayouts/') ? 'slideLayout' : 'slide');
     const relations = await readXml(zip, relationshipPath(from));
     if (!relations) return;
     for (const relation of children(relations, 'Relationship')) {
@@ -1385,7 +1385,7 @@ export async function writePptx(document: EditablePresentation, source: PptxSour
     for (const slide of draft.document.slides) {
       const original = slide.source?.original;
       const isLayout = slide.design?.kind === 'layout';
-      const rename = isLayout && (slide.duplicate || slide.name !== original?.name);
+      const rename = slide.duplicate || slide.name !== original?.name;
       const visibility = !!slide.hideMaster !== !!original?.hideMaster;
       const levelsChanged = !isLayout && slide.bodyLevels !== original?.bodyLevels;
       if (!levelsChanged && !rename && !visibility && slide.backgroundOverride === undefined && slide.objects === original?.objects) continue;

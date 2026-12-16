@@ -293,6 +293,8 @@ export interface Slide {
     footers?: Footers;
     footerBoxes?: FooterBoxes;
     titleLayout?: boolean;
+    layoutType?: string;
+    freshMaster?: boolean;
     reservedIndices?: number[];
     follow?: boolean;
   };

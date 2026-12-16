@@ -2,6 +2,7 @@ import type JSZip from 'jszip';
 import type { EditablePresentation, EditableSlide } from './edit-session';
 import type { PptxSource } from './pptx';
 import { t } from './i18n';
+import { prepareMasterRoots, removeMasterParts, type CopyPart } from './master-roots';
 import { themeChanged, writeMasterTheme } from './themes';
 import { attr, child, children, number, relationshipId, relationshipPath, resolvePart } from './ooxml';
 import { addRelationship, colorMapping, createRelationships, declarations, element, nextId, nextPart,
@@ -12,21 +13,24 @@ export interface MasterDraft { document: EditablePresentation; source: PptxSourc
 // Allocate copies before any originals are edited or removed. A copy retains its own
 // XML (including placeholder definitions) and the object edits visible when copied.
 export async function prepareLayouts(zip: JSZip, types: Element, ns: Namespaces, draft: MasterDraft,
-  copy: (from: string, to: string) => Promise<unknown>) {
+  copy: CopyPart) {
   const parts = new Map<EditableSlide, string>();
   const slides = draft.document.slides;
   const existing = new Set(slides.flatMap(s => s.source && !s.duplicate ? [s.source.part] : []));
-  const removed = draft.source.slides.filter(s => s.original.design?.kind === 'layout' && !existing.has(s.part));
+  const discarded = draft.source.slides.filter(s => !existing.has(s.part));
+  const removed = discarded.filter(s => s.original.design?.kind === 'layout');
+  const roots = slides.filter(s => s.design?.kind === 'master');
   const ids = new Set<number>();
   const directory = draft.source.mainPart.slice(0, draft.source.mainPart.lastIndexOf('/') + 1);
   for (const slide of slides) {
     if (slide.source && !slide.duplicate) parts.set(slide, slide.source.part);
   }
-  if (parts.size === slides.length && !removed.length) return parts;
+  if (parts.size === slides.length && !discarded.length) return parts;
   const presentation = await readXml(zip, draft.source.mainPart);
   for (const item of children(child(presentation, 'sldMasterIdLst'), 'sldMasterId')) ids.add(number(item, 'id'));
   const masters = new Map<string, Element>();
-  for (const master of slides.filter(s => s.design?.kind === 'master')) {
+  if (!presentation) throw new Error(t('无法保存幻灯片母版。'));
+  for (const master of roots.filter(s => !s.duplicate)) {
     const part = master.design!.owner;
     const root = await readXml(zip, part);
     if (root?.localName !== 'sldMaster') throw new Error(t('无法保存幻灯片母版。'));
@@ -34,6 +38,27 @@ export async function prepareLayouts(zip: JSZip, types: Element, ns: Namespaces,
     for (const entry of children(child(root, 'sldLayoutIdLst'), 'sldLayoutId')) ids.add(number(entry, 'id'));
   }
 
+  const deleting = await prepareMasterRoots(zip, types, ns, draft.source.mainPart, presentation, roots, discarded, ids, copy);
+  for (const master of roots.filter(s => s.duplicate)) {
+    const owner = master.design!.owner;
+    parts.set(master, owner);
+    masters.set(owner, (await readXml(zip, owner))!);
+  }
+
+  // Copy all layout sources before altering any family. A donor can be deleted in the same edit.
+  const copies = new Map<EditableSlide, string>();
+  for (const layout of slides) {
+    if (layout.design?.kind !== 'layout' || !layout.duplicate || !layout.source) continue;
+    const part = nextPart(zip, directory + 'slideLayouts/slideLayout');
+    await copy(layout.source.part, part);
+    const path = relationshipPath(part);
+    const back = await readXml(zip, path) ?? createRelationships();
+    const parent = children(back, 'Relationship').find(r => attr(r, 'Type')?.endsWith('/slideMaster'));
+    if (parent) parent.setAttribute('Target', relativeTarget(part, layout.design.owner));
+    else addRelationship(back, part, layout.design.owner, ns.r + '/slideMaster');
+    saveXml(zip, path, back);
+    copies.set(layout, part);
+  }
   for (const [owner, root] of masters) {
     const layouts = slides.filter(s => s.design?.owner === owner && s.design.kind === 'layout');
     const deleted = removed.filter(s => s.original.design?.owner === owner);
@@ -56,12 +81,11 @@ export async function prepareLayouts(zip: JSZip, types: Element, ns: Namespaces,
         previous = entries.get(attr(links.get(oldPart), 'Id'));
         continue;
       }
-      const part = nextPart(zip, directory + 'slideLayouts/slideLayout');
-      if (layout.source) {
-        await copy(layout.source.part, part);
-      } else {
+      const part = copies.get(layout) ?? nextPart(zip, directory + 'slideLayouts/slideLayout');
+      if (!layout.source) {
         const xml = parseXml(`<p:sldLayout ${declarations(ns)} type="cust" preserve="1">
           <p:cSld>${slideTree}</p:cSld>${colorMapping}</p:sldLayout>`);
+        xml.setAttribute('type', layout.design?.layoutType ?? 'cust');
         const back = createRelationships();
         addRelationship(back, part, owner, ns.r + '/slideMaster');
         saveXml(zip, part, xml);
@@ -87,6 +111,7 @@ export async function prepareLayouts(zip: JSZip, types: Element, ns: Namespaces,
     saveXml(zip, owner, root);
     saveXml(zip, relsPath, rels);
   }
+  if (deleting.size) await removeMasterParts(zip, types, deleting);
   return parts;
 }
 
