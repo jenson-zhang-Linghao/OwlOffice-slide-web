@@ -215,6 +215,12 @@
               </div>
             </div>
           </section>
+          <section class="ribbon-group" id="master-theme-tools" aria-label="母版主题" hidden>
+            <div class="ribbon-group-body ribbon-stack">
+              <button type="button" id="master-fonts" aria-controls="master-theme-pane" aria-expanded="false"><span data-icon="text"></span>主题字体</button>
+              <button type="button" id="master-colors" aria-controls="master-theme-pane" aria-expanded="false"><span data-icon="palette"></span>主题颜色</button>
+            </div>
+          </section>
           <section class="ribbon-group" id="level-tools" aria-label="正文层级" hidden>
             <div class="ribbon-group-body">
               <button type="button" id="edit-levels" class="ribbon-large" aria-controls="level-pane" aria-expanded="false">
@@ -737,6 +743,14 @@
             <div class="stage-inner" id="stage-inner">
               <div class="slide-paper" id="paper" hidden>
                 <canvas id="slide" tabindex="0" aria-label="当前幻灯片"></canvas>
+                <div id="master-theme-preview" role="group" aria-label="母版主题预览" hidden>
+                  <div class="theme-proof">
+                    <div class="proof-title"><span data-face="titleChinese" lang="zh-CN">标题示例</span><span data-face="titleLatin" lang="en">Heading</span></div>
+                    <div class="proof-body"><span data-face="bodyChinese" lang="zh-CN">正文示例</span><span data-face="bodyLatin" lang="en">Body text 123</span></div>
+                    <div id="proof-accents"></div>
+                    <div id="proof-links"><span>超链接</span><span>已访问的超链接</span></div>
+                  </div>
+                </div>
                 <div id="level-preview" role="group" aria-label="正文层级预览" hidden></div>
                 <canvas id="text-overlay" class="text-overlay" aria-hidden="true" hidden></canvas>
                 <textarea id="text-input" class="text-input" aria-label="幻灯片对象文字"
@@ -818,6 +832,30 @@
             <span id="find-status" role="status"></span>
           </div>
           <div id="search-results" aria-label="查找结果"></div>
+        </aside>
+        <aside class="selection-pane" id="master-theme-pane" aria-labelledby="master-theme-heading" hidden>
+          <div class="selection-pane-header">
+            <h2 id="master-theme-heading"></h2>
+            <button id="close-master-theme" class="icon-button" type="button" aria-label="关闭母版主题"><span data-icon="close"></span></button>
+          </div>
+          <div class="master-theme-content">
+            <div id="master-font-fields">
+              <fieldset><legend>标题字体</legend>
+                <label><span>简体中文</span><select id="theme-titleChinese"></select></label>
+                <label><span>西文</span><select id="theme-titleLatin"></select></label>
+              </fieldset>
+              <fieldset><legend>正文字体</legend>
+                <label><span>简体中文</span><select id="theme-bodyChinese"></select></label>
+                <label><span>西文</span><select id="theme-bodyLatin"></select></label>
+              </fieldset>
+            </div>
+            <div id="master-color-fields">
+              <div id="master-palettes" role="group" aria-label="预设配色"></div>
+              <div id="master-swatches"></div>
+            </div>
+            <button id="master-theme-reset" type="button"></button>
+            <p>预览仅供参考。应用后，只有跟随当前母版主题的内容会更新。</p>
+          </div>
         </aside>
         <aside class="selection-pane" id="level-pane" aria-labelledby="level-title" hidden>
           <div class="selection-pane-header">

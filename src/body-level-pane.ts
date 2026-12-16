@@ -4,6 +4,7 @@ import { cssToHex } from './font-colors';
 import { changeList } from './lists';
 import type { Paragraph, TextStyle } from './model';
 import type { EditableSlide } from './edit-session';
+import { previewBodyLevels } from './themes';
 import { changeBodyLevel } from './body-levels';
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -135,8 +136,9 @@ export class BodyLevelPane {
   }
 
   private render() {
-    const levels = this.master?.bodyLevels;
-    if (!levels) return;
+    const master = this.master;
+    if (!master?.bodyLevels) return;
+    const levels = previewBodyLevels(master.bodyLevels, master.source?.original.masterTheme, master.masterTheme);
     levels.forEach((p, i) => {
       const row = this.rows[i], label = row.firstElementChild as HTMLElement;
       row.setAttribute('aria-pressed', String(this.index === i));
@@ -170,7 +172,7 @@ export class BodyLevelPane {
     const original = this.master?.source?.original.bodyLevels?.[this.index];
     const label = t('第 {0} 级', this.index + 1);
     el('level-current').textContent = label;
-    this.reset.disabled = p === original;
+    this.reset.disabled = master.bodyLevels[this.index] === original;
     const family = fontFamilyForText(p.style, label);
     if (![...this.family.options].some(o => o.value === family)) this.addFont(family);
     this.family.value = family;

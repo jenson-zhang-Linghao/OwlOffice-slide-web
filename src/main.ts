@@ -37,6 +37,7 @@ import { readPictureFile } from './image';
 import { InlineTextEditor } from './inline-text';
 import { displaceObject, ObjectSelector } from './object-selection';
 import { ObjectContextMenu, type ObjectAction } from './object-menu';
+import { MasterThemePane } from './master-theme-pane';
 import { BodyLevelPane } from './body-level-pane';
 import { SelectionPane } from './selection-pane';
 import { objectWithFrame, selectionFrame } from './object-resize';
@@ -189,7 +190,13 @@ const search = new SearchPane(index => selectPage(index, true), schedulePaint, (
   return result.count;
 });
 const design = new DesignTools({ repaint: schedulePaint, layout: chooseLayout, background: changeBackground, theme: preset => void updateDesign(preset) });
-const levelPane = new BodyLevelPane(() => {
+function closeMasterPanes() {
+  levelPane.close();
+  masterThemePane.close();
+}
+
+function prepareMasterPane() {
+  closeMasterPanes();
   inlineText.finish();
   selector.clear();
   selectionPane.open = false;
@@ -197,7 +204,9 @@ const levelPane = new BodyLevelPane(() => {
   search.close();
   chartTools.close();
   syncEditorControls();
-}, next => replaceCurrentSlide(next));
+}
+const levelPane = new BodyLevelPane(prepareMasterPane, replaceCurrentSlide);
+const masterThemePane = new MasterThemePane(prepareMasterPane, replaceCurrentSlide);
 let notesSession: EditablePresentation | undefined;
 const review = new ReviewTools({
   prepare: () => {
@@ -633,8 +642,9 @@ function syncEditorControls() {
   review.sync(!masterMode ? deck?.slides : undefined, page, enabled && !masterMode, browsing && !loading);
   syncAlignment(count);
   search.sync(deck, enabled);
-  if (count || inlineText.active) levelPane.close();
+  if (count || inlineText.active) closeMasterPanes();
   levelPane.sync(slide);
+  masterThemePane.sync(slide);
   byId('placeholder-tools').hidden = !masterMode || slide?.design?.kind !== 'layout';
   byId<HTMLButtonElement>('insert-placeholder').disabled = !enabled;
   if (masterMode && editor) {
@@ -957,7 +967,7 @@ function runObjectAction(action: ObjectAction) {
       search.close();
       chartTools.close();
       review.closeComments();
-      levelPane.close();
+      closeMasterPanes();
       selectionPane.open = true;
       syncEditorControls();
       (pane.querySelector<HTMLElement>('[data-selected] .selection-label') ?? pane.querySelector<HTMLElement>('.selection-label'))
@@ -1632,7 +1642,7 @@ byId('toggle-selection-pane').addEventListener('click', () => {
   search.close();
   chartTools.close();
   review.closeComments();
-  levelPane.close();
+  closeMasterPanes();
   selectionPane.open = !selectionPane.open;
   syncEditorControls();
 });
@@ -1673,7 +1683,7 @@ function openSearch(replacing: boolean) {
   syncEditorControls();
   chartTools.close();
   review.closeComments();
-  levelPane.close();
+  closeMasterPanes();
   search.open(replacing, query);
 }
 for (const id of ['find', 'replace']) byId(id).onmousedown = event => event.preventDefault();
@@ -1881,7 +1891,7 @@ for (const step of [ribbonBack, ribbonForward]) {
 
 const ribbonTabs = Array.from(byId('ribbon-tabs').querySelectorAll<HTMLButtonElement>('[role="tab"]'));
 function selectTab(selected: HTMLButtonElement) {
-  if (selected.id !== 'tab-design') levelPane.close();
+  if (selected.id !== 'tab-design') closeMasterPanes();
   for (const tab of ribbonTabs) {
     const isSelected = tab === selected;
     tab.setAttribute('aria-selected', String(isSelected));
@@ -1942,7 +1952,7 @@ document.addEventListener('keydown', (event) => {
       !document.querySelector(':popover-open, dialog[open]')) {
     event.preventDefault();
     if (selector.cancelGesture()) return;
-    if (levelPane.open) { levelPane.close(); return; }
+    if (levelPane.open || masterThemePane.open) { closeMasterPanes(); return; }
     if (selector.indices.size) selector.clear();
     else void updateDesign('apply');
     return;

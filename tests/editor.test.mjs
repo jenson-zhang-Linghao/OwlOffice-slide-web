@@ -1745,3 +1745,106 @@ test('new body text stores local differences without freezing theme colors or ty
   assert.equal(font.fontRef, undefined);
   assert.equal(Object.hasOwn(font, 'color'), false);
 });
+
+const { readTheme, themeFont } = await server.ssrLoadModule('/src/drawing.ts');
+const { slots: themeSlots, previewBodyLevels, readMasterTheme, writeMasterTheme, themeChanged } = await server.ssrLoadModule('/src/themes.ts');
+
+function themeFixture() {
+  const doc = { createElementNS: (_, tag) => node(tag.split(':').at(-1)) };
+  function node(localName, attrs = {}, ...children) {
+    return { localName, ownerDocument: doc, children,
+      get firstElementChild() { return this.children[0]; },
+      getAttribute: key => attrs[key] ?? null,
+      setAttribute(key, value) { attrs[key] = value; },
+      replaceChildren(...nodes) { this.children = nodes; },
+      insertBefore(item, before) {
+        this.children.splice(before ? this.children.indexOf(before) : this.children.length, 0, item);
+        return item;
+      } };
+  }
+  const group = name => node(name, {}, node('latin', { typeface: 'Calibri' }), node('ea', { typeface: 'EA fallback' }),
+    node('cs', { typeface: 'Arabic' }), node('font', { script: 'Jpan', typeface: 'Yu Gothic' }),
+    node('font', { script: 'Hant', typeface: 'MingLiU' }), node('extLst'));
+  const fonts = node('fontScheme', {}, group('majorFont'), group('minorFont'));
+  const colors = node('clrScheme', {}, ...themeSlots.map(name => node(name, {},
+    name === 'dk1' ? node('sysClr', { val: 'windowText', lastClr: '101010' }) : node('srgbClr', { val: 'ABCDEF' }))));
+  const root = node('theme', { name: 'Original' }, node('themeElements', {}, colors, fonts));
+  const part = 'ppt/theme/theme1.xml';
+  const resolve = () => readTheme([{ root, part }]);
+  const read = () => readMasterTheme(part, root, resolve());
+  return { root, colors, fonts, node, resolve, read };
+}
+
+test('theme edits change only the requested slots, keeping system colors and non-Chinese mappings', () => {
+  const { root, colors, fonts, read, resolve } = themeFixture();
+  const original = read(), system = colors.children[0].firstElementChild;
+  const next = { ...original, colors: { ...original.colors, accent1: '#123ABC', folHlink: '#654321' },
+    fonts: { ...original.fonts, titleLatin: 'Georgia', bodyChinese: '楷体' } };
+  assert.equal(themeChanged(original, read()), false);
+  assert.equal(themeChanged(original, next), true);
+  writeMasterTheme(root, original, next);
+  assert.deepEqual(read(), next);
+  assert.equal(root.getAttribute('name'), 'Original');
+  assert.equal(colors.children[0].firstElementChild, system);
+  const body = fonts.children[1];
+  assert.equal(body.children.at(-1).localName, 'extLst');
+  assert.equal(body.children[2].getAttribute('typeface'), 'Arabic');
+  assert.equal(themeFont(resolve(), 'minorFont', 'ea', 'ja-JP'), 'Yu Gothic');
+  assert.equal(themeFont(resolve(), 'minorFont', 'ea', 'zh-Hant'), 'MingLiU');
+  const changed = { ...next, fonts: { ...next.fonts, bodyChinese: '黑体' } };
+  writeMasterTheme(root, next, changed);
+  assert.equal(body.children.filter(n => n.getAttribute('script') === 'Hans').length, 1);
+  assert.deepEqual(read(), changed);
+});
+
+test('theme references resolve bilingual heading and body faces while explicit formatting wins', () => {
+  const { node, root, read, resolve } = themeFixture();
+  const before = read();
+  writeMasterTheme(root, before, { ...before, fonts: { titleLatin: 'Georgia', titleChinese: '黑体',
+    bodyLatin: 'Arial', bodyChinese: '楷体' }, colors: { ...before.colors, dk1: '#123456' } });
+  const run = (text, options, ...properties) => node('r', {}, node('rPr', options, ...properties),
+    { ...node('t'), textContent: text });
+  const paragraph = kind => node('p', {}, node('pPr', {}, node('defRPr', {},
+    node('latin', { typeface: '+' + kind + '-lt' }), node('ea', { typeface: '+' + kind + '-ea' }))),
+    run('中英混排 Test', { lang: 'en-US' }), run('日本語', { lang: 'ja-JP' }), run('自定义', {},
+      node('latin', { typeface: 'Verdana' }), node('ea', { typeface: '仿宋' }),
+      node('solidFill', {}, node('srgbClr', { val: 'AA3344' }))));
+  const [title, body] = readText(node('txBody', {}, paragraph('mj'), paragraph('mn')), [], [], resolve()).paragraphs;
+  const styles = p => p.runs.map(r => [r.style.font, r.style.eastAsianFont, r.style.color]);
+  assert.deepEqual(styles(title)[0], ['Georgia', '黑体', 'rgba(18,52,86,1)']);
+  assert.deepEqual(styles(body), [['Arial', '楷体', 'rgba(18,52,86,1)'], ['Arial', 'Yu Gothic', 'rgba(18,52,86,1)'],
+    ['Verdana', '仿宋', 'rgba(170,51,68,1)']]);
+});
+
+test('theme changes stay on the owning master and can be undone as a draft', () => {
+  const { read } = themeFixture();
+  const a = designNode('a', 'a'), b = designNode('b', 'b');
+  a.source.original.masterTheme = b.source.original.masterTheme = read();
+  const session = new EditSession(slide, { slides: [a.source, b.source] });
+  const [first, second] = session.document.slides;
+  const next = { ...first.masterTheme, colors: { ...first.masterTheme.colors, accent2: '#ABC123' } };
+  session.replaceSlide(0, { ...first, masterTheme: next });
+  assert.equal(session.document.slides[1].masterTheme.colors.accent2, '#ABCDEF');
+  assert.equal(session.document.slides[1], second);
+  session.undo(0);
+  assert.equal(session.document.slides[0].masterTheme, first.masterTheme);
+  session.redo(0);
+  assert.equal(session.document.slides[0].masterTheme, next);
+});
+
+test('body level previews follow pending theme changes without rewriting direct styles', () => {
+  const before = themeFixture().read();
+  const after = { ...before, colors: { ...before.colors, dk1: '#2356AA' },
+    fonts: { ...before.fonts, bodyLatin: 'Arial', bodyChinese: '楷体' } };
+  const [first, second] = inheritedBody().body.levels;
+  const linked = { ...first, style: { ...first.style, fontRef: '+mn-lt', eastAsianRef: '+mn-ea',
+    colorScheme: { slot: 'tx1' } } };
+  const fixed = { ...second, style: { font: 'Verdana', eastAsianFont: '仿宋', color: 'rgba(187,34,34,1)' } };
+  const levels = [linked, fixed];
+  const [preview, manual] = previewBodyLevels(levels, before, after);
+  assert.deepEqual([preview.style.font, preview.style.eastAsianFont, preview.style.color],
+    ['Arial', '楷体', '#2356AA']);
+  assert.deepEqual(manual.style, fixed.style);
+  assert.notEqual(linked.style.eastAsianFont, '楷体');
+  assert.equal(previewBodyLevels(levels, before, before), levels);
+});

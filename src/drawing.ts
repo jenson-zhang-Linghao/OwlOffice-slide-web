@@ -164,12 +164,17 @@ const eastAsianScripts: Record<string, string> = { zh: 'Hans', 'zh-tw': 'Hant', 
 
 export function themeFont(theme: Theme, kind: FontKind, script: 'latin' | 'ea', lang?: string) {
   const language = lang?.toLowerCase() ?? '';
-  const match = eastAsianScripts[language] ?? eastAsianScripts[language.split('-')[0]];
+  const match = language.startsWith('zh-hant') ? 'Hant'
+    : eastAsianScripts[language] ?? eastAsianScripts[language.split('-')[0]];
   for (const scheme of theme.fonts) {
     const group = child(scheme, kind);
-    const scriptFont = script === 'ea' && match
-      ? children(group, 'font').find((font) => attr(font, 'script') === match) : undefined;
-    const face = attr(child(group, script), 'typeface') || attr(scriptFont || undefined, 'typeface');
+    const face = attr(child(group, script), 'typeface');
+    if (script === 'ea') {
+      // A run can contain Chinese text even if its proofing language is English.
+      const tag = match ?? (!face ? 'Hans' : undefined);
+      const local = tag && children(group, 'font').find(font => attr(font, 'script') === tag);
+      if (local && attr(local, 'typeface')) return attr(local, 'typeface');
+    }
     if (face) return face;
   }
   return script === 'latin' ? 'Arial' : undefined;

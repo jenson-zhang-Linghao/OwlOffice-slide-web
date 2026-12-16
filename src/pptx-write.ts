@@ -1,6 +1,6 @@
 import { t } from './i18n';
 import { runOverrides, sameList } from './body-levels';
-import { prepareLayouts, type MasterDraft } from './master-package';
+import { prepareLayouts, saveMasterThemes, type MasterDraft } from './master-package';
 import { reviewChanged, reviewWriter } from './pptx-review';
 import { chartWorkbook, chartXml } from './chart-package';
 import type { Chart } from './model';
@@ -1366,6 +1366,7 @@ export async function writePptx(document: EditablePresentation, source: PptxSour
     const draft = edit.master;
     const sources = await readObjectCopySources(zip, draft.document, draft.source);
     const parts = await prepareLayouts(zip, types, ns, draft, (from, to) => copySlideParts(zip, types, from, to));
+    await saveMasterThemes(zip, types, draft.document.slides);
     for (const slide of draft.document.slides) {
       const original = slide.source?.original;
       const isLayout = slide.design?.kind === 'layout';

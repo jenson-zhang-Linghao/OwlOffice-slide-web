@@ -1,4 +1,5 @@
 import { t } from './i18n';
+import { readMasterTheme } from './themes';
 import { layoutName, masterBackgroundScope, placeholderName } from './slide-design';
 import type { EditableSlide } from './edit-session';
 import type { Frame, Presentation, Slide, SlideObject, SlideSection } from './model';
@@ -359,7 +360,8 @@ async function readMasterArtwork(pack: PptxPackage, part: string, defaults?: Ele
   const objects = await readObjects(child(content, 'spTree'), ctx, true, 0, '');
   const bodyLevels = readText(undefined, [], [child(child(master, 'txStyles'), 'bodyStyle'), defaults], theme,
     { includeEmpty: true, resolveLevels: true })!.levels;
-  return { fontPalette: themeFontPalette(theme), background, customBackground: !!bg, objects, omitted, bodyLevels };
+  const masterTheme = themePart && root ? readMasterTheme(themePart, root, theme) : undefined;
+  return { fontPalette: themeFontPalette(theme), background, customBackground: !!bg, objects, omitted, bodyLevels, masterTheme };
 }
 
 export async function readMasterSource(source: PptxSource, part: string, pages: EditableSlide[]): Promise<PptxSource> {

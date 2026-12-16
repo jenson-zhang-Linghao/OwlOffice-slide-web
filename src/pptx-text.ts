@@ -25,8 +25,14 @@ function colorScheme(fill: Element | undefined): FontColorScheme | undefined {
   return match ? { slot: themeSlot, shade: match } : undefined;
 }
 
-function readStyle(node: Element | undefined, base: TextStyle, theme: Theme): TextStyle {
-  const lang = attr(node, 'lang');
+function readStyle(node: Element | undefined, base: TextStyle, theme: Theme, text?: string): TextStyle {
+  // PowerPoint runs often retain a Latin proofing language when Chinese is entered.
+  let lang = attr(node, 'lang');
+  if (text && !/^(zh|ja|ko)\b/i.test(lang ?? '')) {
+    if (/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text)) lang = 'ja';
+    else if (/\p{Script=Hangul}/u.test(text)) lang = 'ko';
+    else if (/\p{Script=Han}/u.test(text)) lang = 'zh-CN';
+  }
   const latin = attr(child(node, 'latin'), 'typeface');
   const eastAsian = attr(child(node, 'ea'), 'typeface');
   const fill = child(node, 'solidFill');
@@ -120,7 +126,7 @@ export function readText(body: Element | undefined, inherited: Element[], styles
     if (lineSpacing?.relative) lineSpacing.value = Math.max(0, lineSpacing.value - lineReduction);
     const runs = Array.from(paragraph?.children ?? []).flatMap((run) => {
       const text = run.localName === 'br' ? '\n' : child(run, 't')?.textContent;
-      return text ? [{ text, style: scaleStyle(readStyle(child(run, 'rPr'), base, theme)) }] : [];
+      return text ? [{ text, style: scaleStyle(readStyle(child(run, 'rPr'), base, theme, text)) }] : [];
     });
     const markerSetting = (...names: string[]) => levels.map(level =>
       Array.from(level?.children ?? []).find(node => names.includes(node.localName))).find(Boolean);

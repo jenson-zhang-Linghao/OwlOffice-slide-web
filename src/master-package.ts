@@ -2,9 +2,10 @@ import type JSZip from 'jszip';
 import type { EditablePresentation, EditableSlide } from './edit-session';
 import type { PptxSource } from './pptx';
 import { t } from './i18n';
+import { themeChanged, writeMasterTheme } from './themes';
 import { attr, child, children, number, relationshipId, relationshipPath, resolvePart } from './ooxml';
 import { addRelationship, colorMapping, createRelationships, declarations, element, nextId, nextPart,
-  override, parseXml, readXml, saveXml, slideTree, type Namespaces } from './pptx-xml';
+  override, parseXml, readXml, relativeTarget, saveXml, slideTree, type Namespaces } from './pptx-xml';
 
 export interface MasterDraft { document: EditablePresentation; source: PptxSource }
 
@@ -87,4 +88,46 @@ export async function prepareLayouts(zip: JSZip, types: Element, ns: Namespaces,
     saveXml(zip, relsPath, rels);
   }
   return parts;
+}
+
+// A theme can belong to several masters, notes, or the presentation itself.
+// Clone beside the original to preserve relative image and effect references.
+export async function saveMasterThemes(zip: JSZip, types: Element, slides: EditableSlide[]) {
+  const edits = slides.flatMap(slide => {
+    const before = slide.source?.original.masterTheme, after = slide.masterTheme;
+    return slide.design?.kind === 'master' && before && after && themeChanged(before, after)
+      ? [{ owner: slide.design.owner, before, after }] : [];
+  });
+  if (!edits.length) return;
+  const references = new Map(edits.map(edit => [edit.before.part, 0]));
+  for (const file of zip.file(/\.rels$/)) {
+    const from = file.name.replace(/(^|\/)_rels\//, '$1').slice(0, -5);
+    for (const rel of children(await readXml(zip, file.name), 'Relationship')) {
+      if (attr(rel, 'TargetMode')?.toLowerCase() === 'external') continue;
+      const target = resolvePart(from, attr(rel, 'Target') ?? '');
+      if (target && references.has(target)) references.set(target, references.get(target)! + 1);
+    }
+  }
+  for (const { owner, before, after } of edits) {
+    const part = before.part, theme = await readXml(zip, part);
+    if (theme?.localName !== 'theme') throw new Error(t('无法读取文稿主题。'));
+    writeMasterTheme(theme, before, after);
+    let destination = part;
+    const users = references.get(part)!;
+    if (users > 1) {
+      const rels = await readXml(zip, relationshipPath(owner));
+      const link = children(rels, 'Relationship').find(r => attr(r, 'Type')?.endsWith('/theme') &&
+        resolvePart(owner, attr(r, 'Target') ?? '') === part);
+      if (!rels || !link) throw new Error(t('无法读取文稿主题。'));
+      destination = nextPart(zip, part.slice(0, part.lastIndexOf('/') + 1) + 'theme');
+      const related = zip.file(relationshipPath(part));
+      if (related) zip.file(relationshipPath(destination), await related.async('uint8array'));
+      types.append(element(types, types.namespaceURI!, 'Override', { PartName: '/' + destination,
+        ContentType: 'application/vnd.openxmlformats-officedocument.theme+xml' }));
+      link.setAttribute('Target', relativeTarget(owner, destination));
+      saveXml(zip, relationshipPath(owner), rels);
+      references.set(part, users - 1);
+    }
+    saveXml(zip, destination, theme);
+  }
 }

@@ -1,3 +1,4 @@
+import type { MasterTheme } from './themes';
 import type { ListMarker } from './lists';
 import type { TextEdit } from './edit-text';
 import type { FontColorScheme, FontPalette } from './font-colors';
@@ -280,6 +281,7 @@ export interface SlideComment {
 export interface Slide {
   /** Native p:txStyles/p:bodyStyle, exposed only on the owning master. */
   bodyLevels?: Paragraph[];
+  masterTheme?: MasterTheme;
   /** Present only in the slide master editing session. */
   design?: {
     kind: 'master' | 'layout';

@@ -410,8 +410,8 @@
 #master-scope input { accent-color: #2b579a; margin: 0; }
 #master-hint { color: #51627a; }
 #master-scope strong, #master-hint { overflow: hidden; text-overflow: ellipsis; }
-:is(#layout-tools, #placeholder-tools) .ribbon-stack button { height: 28px; }
-:is(#layout-tools, #placeholder-tools) .ribbon-stack { gap: 1px; }
+:is(#layout-tools, #placeholder-tools, #master-theme-tools) .ribbon-stack button { height: 28px; }
+:is(#layout-tools, #placeholder-tools, #master-theme-tools) .ribbon-stack { gap: 1px; }
 #layout-tools .ribbon-group-body { flex-shrink: 0; }
 .ribbon-group-body [data-edit-master][data-close] { color: #244f8e; border-radius: 4px; background: #edf4ff; border-color: #bfd2ec; }
 #apply-master:hover { color: #174781; background: #e1edff; }
