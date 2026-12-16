@@ -1848,3 +1848,71 @@ test('body level previews follow pending theme changes without rewriting direct 
   assert.notEqual(linked.style.eastAsianFont, '楷体');
   assert.equal(previewBodyLevels(levels, before, before), levels);
 });
+
+const { emptyFooters, footerPatch, footerBox, effectiveFooters, footerDate, readFooters, refreshFields } =
+  await server.ssrLoadModule('/src/footers.ts');
+
+test('footer changes cascade by field and the title exception follows layout type, not page number', () => {
+  const root = designNode('A', 'A'), title = designNode('A', 'title'), item = designNode('A', 'content');
+  root.design.footers = { ...emptyFooters, ftr: 'Organization', dt: {} };
+  title.design.titleLayout = true;
+  item.design.footers = { ...emptyFooters, ftr: 'Section', dt: { fixed: '2026 Q4' } };
+  root.footerEdit = { sldNum: true, hideTitle: true };
+  assert.deepEqual(effectiveFooters(title, root), emptyFooters);
+  assert.deepEqual(effectiveFooters(item, root), { ...item.design.footers, sldNum: true, hideTitle: true });
+  assert.equal('ftr' in footerPatch(item, root), false);
+  root.footerEdit = { sldNum: true, hideTitle: false };
+  assert.equal(effectiveFooters(title, root).ftr, 'Organization');
+  item.footerEdit = { sldNum: false };
+  assert.equal(effectiveFooters(item, root).sldNum, false);
+  assert.equal(effectiveFooters(root).sldNum, true);
+  const fresh = changeLayoutTree([root, item], 0, 'add').slides.at(-1);
+  assert.deepEqual(effectiveFooters(fresh, root), effectiveFooters(root));
+});
+
+test('footer positions resolve independently for master, layout and pending moves', () => {
+  const root = designNode('A', 'A'), item = designNode('A', 'layout');
+  root.design.footerBoxes = { ftr: { x: 50, y: 400, width: 200, height: 30 } };
+  root.footerMoves = { ftr: { ...root.design.footerBoxes.ftr, y: 380 } };
+  assert.equal(footerBox(item, root, 'ftr', slide).y, 380);
+  item.design.footerBoxes = { ftr: { ...root.footerMoves.ftr, y: 375 } };
+  assert.equal(footerBox(item, root, 'ftr', slide).y, 375);
+  item.footerMoves = { ftr: { ...root.footerMoves.ftr, y: 360 } };
+  assert.equal(footerBox(item, root, 'ftr', slide).y, 360);
+  assert.equal(footerBox(root, undefined, 'ftr', slide).y, 380);
+});
+
+test('template dates stay hidden until enabled and fixed dates do not become dynamic fields', () => {
+  const node = (localName, attrs = {}, ...children) => ({ localName, children, getAttribute: k => attrs[k] ?? null });
+  const date = { ...node('sp', {}, node('nvSpPr', {}, node('nvPr', {}, node('ph', { type: 'dt' })))),
+    getElementsByTagNameNS: (_, name) => name === 't' ? [{ textContent: '2026 Q4' }] : [] };
+  const content = node('cSld', {}, node('spTree', {}, date));
+  const root = node('sldLayout', {}, content);
+  assert.deepEqual(readFooters(root, []).values, emptyFooters);
+  root.children.push(node('hf', { dt: '1', ftr: '0' }));
+  assert.deepEqual(readFooters(root, []).values.dt, { fixed: '2026 Q4' });
+  assert.equal(footerDate(new Date(2026, 11, 16)), '2026/12/16');
+});
+
+test('slide fields retain formatting and update on duplicate, undo, redo and layout switches', () => {
+  const number = { kind: 'shape', placeholder: { role: 'sldNum', index: 12 }, frame: { x: 10 },
+    text: { paragraphs: [{ runs: [{ text: 'Page ' }, { text: '7', field: 'slidenum' }, { text: '/12' }] }] } };
+  const withNumber = { ...layout('regular', []), footerSlots: [number] };
+  const title = { ...layout('title', []), disabledFooters: ['sldNum'] };
+  const page = slideFromLayout(withNumber);
+  assert.equal(refreshFields(page, 7), page);
+  const session = new EditSession(slide, { firstNumber: 7, slides: [{ original: page }] });
+  const [initial] = session.document.slides;
+  session.apply(0, [initial, { ...initial, duplicate: true }]);
+  const runs = s => s.objects[0].text.paragraphs[0].runs;
+  assert.equal(runs(session.document.slides[1])[1].text, '8');
+  assert.equal(runs(initial)[1].text, '7');
+  assert.equal(runs(initial)[0], runs(session.document.slides[1])[0]);
+  session.undo(1);
+  assert.equal(session.document.slides.length, 1);
+  session.redo(0);
+  assert.equal(runs(session.document.slides[1])[1].field, 'slidenum');
+  const hidden = applyLayout(initial, title);
+  assert.equal(hidden.objects.length, 0);
+  assert.equal(applyLayout(hidden, withNumber).objects.length, 1);
+});

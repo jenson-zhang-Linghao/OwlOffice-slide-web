@@ -125,8 +125,9 @@ export function readText(body: Element | undefined, inherited: Element[], styles
     const lineSpacing = space('lnSpc');
     if (lineSpacing?.relative) lineSpacing.value = Math.max(0, lineSpacing.value - lineReduction);
     const runs = Array.from(paragraph?.children ?? []).flatMap((run) => {
-      const text = run.localName === 'br' ? '\n' : child(run, 't')?.textContent;
-      return text ? [{ text, style: scaleStyle(readStyle(child(run, 'rPr'), base, theme, text)) }] : [];
+      const field = run.localName === 'fld' ? attr(run, 'type')?.toLowerCase() : undefined;
+      const text = run.localName === 'br' ? '\n' : child(run, 't')?.textContent ?? '';
+      return text || field ? [{ text, ...(field ? { field } : {}), style: scaleStyle(readStyle(child(run, 'rPr'), base, theme, text)) }] : [];
     });
     const markerSetting = (...names: string[]) => levels.map(level =>
       Array.from(level?.children ?? []).find(node => names.includes(node.localName))).find(Boolean);

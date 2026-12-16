@@ -1,3 +1,4 @@
+import type { FooterBoxes, Footers } from './footers';
 import type { MasterTheme } from './themes';
 import type { ListMarker } from './lists';
 import type { TextEdit } from './edit-text';
@@ -39,6 +40,7 @@ export interface TextStyle {
 }
 
 export interface TextRun {
+  field?: string;
   text: string;
   style: TextStyle;
 }
@@ -260,7 +262,7 @@ export interface Chart {
   gaps: 'gap' | 'zero' | 'span';
 }
 
-export interface Placeholder { role: string; index: number }
+export interface Placeholder { role: string; index: number; inheritedFrame?: Frame }
 
 export type SlideObject = (Shape | Picture | Group | Table | Chart) & {
   name?: string;
@@ -288,6 +290,9 @@ export interface Slide {
     owner: string;
     uses: number;
     overrides: number;
+    footers?: Footers;
+    footerBoxes?: FooterBoxes;
+    titleLayout?: boolean;
     reservedIndices?: number[];
     follow?: boolean;
   };

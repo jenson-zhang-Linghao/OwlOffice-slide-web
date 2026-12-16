@@ -5,6 +5,7 @@ const paths: Record<string, string> = {
   'chart-pie': 'M10 3a9 9 0 1 0 11 11H10zM13 2v9h9a9 9 0 0 0-9-9z',
   'chart-ring': 'M12 2a10 10 0 1 0 .01 0M12 7a5 5 0 1 0 .01 0M12 2v5M17 12h5',
   transpose: 'M3 7h17l-4-4M21 17H4l4 4',
+  footer: 'M2 4h20v16H2zM2 14h20M5 17h4M17 17h2',
   notes: 'M4 3h16v13l-5 5H4zM15 21v-5h5M8 8h8M8 12h6',
   comments: 'M3 4h18v13H10l-6 4v-4H3zM7 9h10M7 12h7',
   save: 'M4 3h13l4 4v14H4zM8 3v7h8V3M8 21v-7h9v7',

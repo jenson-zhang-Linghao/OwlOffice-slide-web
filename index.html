@@ -203,6 +203,13 @@
               </div>
             </div>
           </section>
+          <section class="ribbon-group" id="footer-tools" aria-label="日期和页脚" hidden>
+            <div class="ribbon-group-body">
+              <button type="button" id="edit-footers" class="ribbon-large" aria-controls="footer-pane" aria-expanded="false">
+                <span data-icon="footer"></span><span>日期和页脚</span>
+              </button>
+            </div>
+          </section>
           <section class="ribbon-group" id="layout-tools" aria-label="管理版式" hidden>
             <div class="ribbon-group-body">
               <div class="ribbon-group-body ribbon-stack">
@@ -751,6 +758,10 @@
                     <div id="proof-links"><span>超链接</span><span>已访问的超链接</span></div>
                   </div>
                 </div>
+                <div id="footer-preview" hidden>
+                  <button type="button" aria-label="日期"></button><button type="button" aria-label="页脚"></button>
+                  <button type="button" aria-label="幻灯片编号"></button>
+                </div>
                 <div id="level-preview" role="group" aria-label="正文层级预览" hidden></div>
                 <canvas id="text-overlay" class="text-overlay" aria-hidden="true" hidden></canvas>
                 <textarea id="text-input" class="text-input" aria-label="幻灯片对象文字"
@@ -832,6 +843,33 @@
             <span id="find-status" role="status"></span>
           </div>
           <div id="search-results" aria-label="查找结果"></div>
+        </aside>
+        <aside class="selection-pane" id="footer-pane" aria-labelledby="footer-heading" hidden>
+          <div class="selection-pane-header">
+            <h2 id="footer-heading">日期和页脚</h2>
+            <button id="close-footers" class="icon-button" type="button" aria-label="关闭页脚设置"><span data-icon="close"></span></button>
+          </div>
+          <div class="master-theme-content">
+            <strong id="footer-scope"></strong>
+            <fieldset id="footer-fields">
+              <label><input id="footer-date" type="checkbox">日期</label>
+              <div class="footer-date-options">
+                <label><input id="footer-auto" name="footer-mode" type="radio">自动更新</label>
+                <label><input id="footer-fixed" name="footer-mode" type="radio">固定日期</label>
+                <input id="footer-day" type="text" aria-label="固定日期" maxlength="80">
+              </div>
+              <hr>
+              <label><input id="footer-label" type="checkbox">页脚</label>
+              <input id="footer-text" type="text" aria-label="页脚文字" placeholder="页脚文字" maxlength="255">
+              <hr>
+              <label><input id="footer-number" type="checkbox">幻灯片编号</label>
+            </fieldset>
+            <label id="footer-title-option"><input id="footer-title" type="checkbox">标题幻灯片不显示</label>
+            <button id="footer-inherit" type="button">使用母版设置</button>
+            <button id="footer-reset" type="button">撤销本次页脚设置</button>
+            <p id="footer-hint"></p>
+            <p>拖动虚线框可调整位置，也可用方向键微调。</p>
+          </div>
         </aside>
         <aside class="selection-pane" id="master-theme-pane" aria-labelledby="master-theme-heading" hidden>
           <div class="selection-pane-header">

@@ -1,3 +1,4 @@
+import { isFooter } from './footers';
 import { t } from './i18n';
 import { editableObject, objectText, type SlideBackground, type EditableSlide } from './edit-session';
 import type { Frame, Insets, Placeholder, SlideObject } from './model';
@@ -19,6 +20,9 @@ export function layoutName(layout: SlideLayout) {
 }
 
 export function placeholderName(slot: Placeholder) {
+  if (slot.role === 'dt') return t('日期');
+  if (slot.role === 'ftr') return t('页脚');
+  if (slot.role === 'sldNum') return t('幻灯片编号');
   if (slot.role === 'pic') return t('图片');
   return title(slot) ? t('标题') : slot.role === 'subTitle' ? t('副标题') : t('正文');
 }
@@ -44,16 +48,19 @@ export function backgroundPlacement(slide: Pick<Frame, 'width' | 'height'>,
   };
 }
 
-function createSlots(layout: SlideLayout): SlideObject[] {
-  return layout.objects.map(object => ({
+function createSlots(layout: SlideLayout, includeFooters = false): SlideObject[] {
+  const slots = includeFooters ? [...layout.objects, ...layout.footerSlots ?? []] : layout.objects;
+  return slots.map(object => ({
     ...object, origin: undefined, linkKey: undefined, name: object.placeholder ? placeholderName(object.placeholder) : object.name,
+    placeholder: object.placeholder && isFooter(object.placeholder.role)
+      ? { ...object.placeholder, inheritedFrame: object.frame } : object.placeholder,
   }));
 }
 
 export function slideFromLayout(layout: SlideLayout): EditableSlide {
   return { name: layoutName(layout), layoutPart: layout.part, fontPalette: layout.fontPalette,
     background: layout.background, masterObjects: layout.masterObjects, layoutObjects: layout.layoutObjects,
-    objects: createSlots(layout), omitted: layout.omitted };
+    objects: createSlots(layout, true), omitted: layout.omitted };
 }
 
 // Background priority is slide > layout > master. Only reset overrides on
@@ -133,6 +140,11 @@ export function applyLayout(slide: EditableSlide, layout: SlideLayout): Editable
   const changed = slide.layoutPart !== layout.part;
   const result: EditableSlide = { ...slide, objects: followConnections(slide.objects, [...remaining, ...objects]), layoutPart: layout.part };
   if (!changed) return result;
+  // Explicit layout settings govern title exceptions. Keep local fields when a template has no policy.
+  const additions = createSlots(layout, true).filter(o => isFooter(o.placeholder?.role));
+  result.objects = result.objects.filter(o => !isFooter(o.placeholder?.role) ||
+    (!layout.disabledFooters?.includes(o.placeholder.role) && !additions.some(a => a.placeholder?.role === o.placeholder?.role)));
+  result.objects.push(...additions);
   result.masterObjects = layout.masterObjects;
   result.layoutObjects = layout.layoutObjects;
   result.fontPalette = layout.fontPalette;

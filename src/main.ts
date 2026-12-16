@@ -37,6 +37,7 @@ import { readPictureFile } from './image';
 import { InlineTextEditor } from './inline-text';
 import { displaceObject, ObjectSelector } from './object-selection';
 import { ObjectContextMenu, type ObjectAction } from './object-menu';
+import { FooterPane } from './footer-pane';
 import { MasterThemePane } from './master-theme-pane';
 import { BodyLevelPane } from './body-level-pane';
 import { SelectionPane } from './selection-pane';
@@ -193,6 +194,7 @@ const design = new DesignTools({ repaint: schedulePaint, layout: chooseLayout, b
 function closeMasterPanes() {
   levelPane.close();
   masterThemePane.close();
+  footerPane.close();
 }
 
 function prepareMasterPane() {
@@ -207,6 +209,7 @@ function prepareMasterPane() {
 }
 const levelPane = new BodyLevelPane(prepareMasterPane, replaceCurrentSlide);
 const masterThemePane = new MasterThemePane(prepareMasterPane, replaceCurrentSlide);
+const footerPane = new FooterPane(prepareMasterPane, replaceCurrentSlide);
 let notesSession: EditablePresentation | undefined;
 const review = new ReviewTools({
   prepare: () => {
@@ -645,6 +648,7 @@ function syncEditorControls() {
   if (count || inlineText.active) closeMasterPanes();
   levelPane.sync(slide);
   masterThemePane.sync(slide);
+  footerPane.sync(slide, editor?.document);
   byId('placeholder-tools').hidden = !masterMode || slide?.design?.kind !== 'layout';
   byId<HTMLButtonElement>('insert-placeholder').disabled = !enabled;
   if (masterMode && editor) {
@@ -1952,7 +1956,7 @@ document.addEventListener('keydown', (event) => {
       !document.querySelector(':popover-open, dialog[open]')) {
     event.preventDefault();
     if (selector.cancelGesture()) return;
-    if (levelPane.open || masterThemePane.open) { closeMasterPanes(); return; }
+    if (levelPane.open || masterThemePane.open || footerPane.open) { closeMasterPanes(); return; }
     if (selector.indices.size) selector.clear();
     else void updateDesign('apply');
     return;

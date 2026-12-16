@@ -8,7 +8,8 @@ import { ownersOf } from './table-grid';
 import { isConnector, type Connector } from './connectors';
 import { writeTheme, type ThemePreset } from './themes';
 import JSZip from 'jszip';
-import { newSection } from './slide-batch';
+import { saveFooters } from './pptx-footer';
+import { newGuid, newSection } from './slide-batch';
 import { objectText, type EditablePresentation, type EditableSlide, type SlideBackground } from './edit-session';
 import { changedRange, formatText, mergeRunStyles, joinText, replaceText, type ParagraphStyle, type RunStyle, type TextEdit, type TextLine } from './edit-text';
 import { cssToHex } from './font-colors';
@@ -393,7 +394,8 @@ function makeShape(tree: Element, shape: Shape & SlideObject, id: number, ns: Na
   if (shape.placeholder) writePlaceholder(node, shape, ns);
   child(child(node, 'spPr'), 'prstGeom')!.setAttribute('prst', shape.geometry);
   writeShapePaint(node, shape, ns, true, true);
-  setFrame(node, shape.frame, ns);
+  // Newly inserted footers should still follow subsequent layout and master moves.
+  if (shape.frame !== shape.placeholder?.inheritedFrame) setFrame(node, shape.frame, ns);
   const body = child(node, 'txBody')!;
   const slot = layout && !!shape.placeholder;
   if (slot) markLayoutPrompt(node, shape);
@@ -426,8 +428,9 @@ function writeNewText(body: Element, textBody: TextBody | undefined, ns: Namespa
     const overrides = (style: TextStyle) => base ? runOverrides(base.style, style) : style;
     const defaults = overrides(paragraph.defaultStyle ?? paragraph.style);
     if (Object.keys(defaults).length) applyRunStyle(pPr.appendChild(element(pPr, ns.a, 'a:defRPr')), defaults, ns);
-    for (const { text, style } of paragraph.runs) {
-      const r = p.appendChild(element(p, ns.a, text === '\n' ? 'a:br' : 'a:r'));
+    for (const { text, style, field } of paragraph.runs) {
+      const r = p.appendChild(field ? element(p, ns.a, 'a:fld', { id: newGuid(), type: field })
+        : element(p, ns.a, text === '\n' ? 'a:br' : 'a:r'));
       const rPr = r.appendChild(element(r, ns.a, 'a:rPr'));
       applyRunStyle(rPr, overrides(style), ns);
       if (text !== '\n') r.appendChild(element(r, ns.a, 'a:t')).textContent = text;
@@ -880,7 +883,16 @@ function applySlide(root: Element, slide: EditableSlide, ns: Namespaces, drawing
       if (body && updated.text && original.text !== updated.text) {
         writeBodyLayout(body, updated.text, ns, original.text);
         if (original.text?.paragraphs !== updated.text.paragraphs && (!layoutSlot || editPrompt)) {
-          setText(body, objectText(updated), ns, updated.text, updated.textEdits);
+          const fields = updated.text.paragraphs.flatMap(p => p.runs.filter(r => r.field));
+          if (fields.length) {
+            // A reorder changes cached values only. Keep the original field IDs, types and surrounding runs.
+            Array.from(body.getElementsByTagNameNS(ns.a, 'fld')).forEach((node, index) => {
+              if (fields[index] && fields[index].field === attr(node, 'type')?.toLowerCase()) {
+                const text = child(node, 't') ?? node.appendChild(element(node, ns.a, 'a:t'));
+                text.textContent = fields[index].text;
+              }
+            });
+          } else setText(body, objectText(updated), ns, updated.text, updated.textEdits);
         }
       }
       const fill = original.fill !== updated.fill;
@@ -1266,6 +1278,7 @@ export async function writePptx(document: EditablePresentation, source: PptxSour
     }
   }
 
+  const pageParts: string[] = [];
   const ids: Element[] = [];
   const addSlideId = (part: string) => {
     retainedParts.add(part);
@@ -1279,6 +1292,7 @@ export async function writePptx(document: EditablePresentation, source: PptxSour
     if (slide.source) {
       const { relationship, original } = slide.source;
       const part = copy?.part ?? slide.source.part;
+      pageParts.push(part);
       if (slideChanged(slide)) {
         const root = await readXml(zip, part);
         if (!root) throw new Error(t('无法读取需要保存的幻灯片。'));
@@ -1323,6 +1337,7 @@ export async function writePptx(document: EditablePresentation, source: PptxSour
     }
     const slideLayout = slide.layoutPart ?? (layout ??= await addBlankLayout(zip, source, types, directory, ns));
     const part = nextPart(zip, directory + 'slides/slide');
+    pageParts.push(part);
     const root = parseXml(`<p:sld ${declarations(ns)}><p:cSld>${slideTree}</p:cSld>${colorMapping}</p:sld>`);
     if (slide.hideMaster || !slide.layoutPart) root.setAttribute('showMasterSp', '0');
     if (slide.hidden) root.setAttribute('show', '0');
@@ -1396,6 +1411,7 @@ export async function writePptx(document: EditablePresentation, source: PptxSour
       }
       saveXml(zip, part, root);
     }
+    await saveFooters(zip, ns, parts, document, pageParts, source.firstNumber ?? 1, source.blankLayout ?? layout);
   }
   const removedParts = await removeUnusedParts(zip, types, directory, discardedCharts, detachedImages);
   if (slidesChanged || hasReview || media.size || chartNumber || removedParts || (edit && 'master' in edit)) saveXml(zip, '[Content_Types].xml', types);

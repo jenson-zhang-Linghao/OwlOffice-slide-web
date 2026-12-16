@@ -1,4 +1,5 @@
 import { t } from './i18n';
+import { isFooter, readFooters, refreshFields, footerRoles } from './footers';
 import { readMasterTheme } from './themes';
 import { layoutName, masterBackgroundScope, placeholderName } from './slide-design';
 import type { EditableSlide } from './edit-session';
@@ -212,7 +213,7 @@ async function readObjects(tree: Element | undefined, ctx: ReadContext, decorati
       : await readFill(directFill?.node, styleRef('fillRef'), directFill?.part ?? ctx.part, ctx);
     const stroke = unsupportedGeometry ? undefined : readStroke(properties.map((node) => child(node, 'ln')), styleRef('lnRef'), ctx.theme);
     const type = attr(ph, 'type') ?? (layoutShape && attr(placeholder(layoutShape), 'type')) ?? 'obj';
-    const styleKind = ph ? titleTypes.has(type) ? 'titleStyle' : 'bodyStyle' : 'otherStyle';
+    const styleKind = ph && !isFooter(type) ? titleTypes.has(type) ? 'titleStyle' : 'bodyStyle' : 'otherStyle';
     const text = child(object, 'txBody');
     const stylesForText = [child(child(ctx.master, 'txStyles'), styleKind), ctx.defaults];
     const promptBody = layoutShape && isTrue(attr(placeholder(layoutShape), 'hasCustomPrompt'))
@@ -268,10 +269,13 @@ export interface SlideLayout extends Slide {
   masterPart: string;
   masterName: string;
   reservedIndices: number[];
+  footerSlots?: SlideObject[];
+  disabledFooters?: string[];
   type: string;
 }
 
 export interface PptxSource {
+  firstNumber?: number;
   themeParts: string[];
   layouts: SlideLayout[];
   data: ArrayBuffer;
@@ -319,7 +323,7 @@ async function readSlide(pack: PptxPackage, part: string, index: number, mainPar
 }
 
 // Resolve empty placeholders through the normal slide → layout → master cascade.
-// Never import sample text, date fields or master editing instructions into a new slide.
+// Only explicitly enabled footer fields become content on newly created slides.
 function layoutSkeleton(layout: Element) {
   const doc = layout.ownerDocument;
   const ns = layout.namespaceURI;
@@ -333,6 +337,11 @@ function layoutSkeleton(layout: Element) {
     if (ph) reservedIndices.push(number(ph, 'idx'));
     if (shape.localName !== 'sp') continue;
     const role = attr(ph, 'type') ?? 'obj';
+    if (ph && isFooter(role) && isTrue(attr(child(layout, 'hf'), role))) {
+      paths.push(String(index));
+      tree.append(shape.cloneNode(true));
+      continue;
+    }
     if (!ph || !['title', 'ctrTitle', 'subTitle', 'body', 'obj', 'pic'].includes(role)) continue;
     paths.push(String(index));
     const copy = tree.appendChild(shape.cloneNode(false) as Element);
@@ -375,12 +384,20 @@ export async function readMasterSource(source: PptxSource, part: string, pages: 
     const layouts = source.layouts.filter(layout => layout.masterPart === owner);
     const { total, overridden } = masterBackgroundScope(pages, source, owner);
     const master = await readMasterArtwork(pack, owner, defaults);
+    const owned = pages.filter(p => layouts.some(l => l.part === (p.layoutPart ?? (!p.source ? source.blankLayout : undefined))));
+    const base = readFooters((await pack.xml(owner))!, owned);
+    const titles = layouts.filter(l => l.type === 'title');
+    base.values.hideTitle = footerRoles.some(key => base.values[key] !== false) && titles.length > 0 && (await Promise.all(titles.map(async l => {
+      const flags = child(await pack.xml(l.part), 'hf');
+      return footerRoles.every(key => ['0', 'false'].includes(attr(flags, key) ?? ''));
+    }))).every(Boolean);
     slides.push({ part: owner, relationship: '', original: {
       ...master, name: layouts[0]?.masterName ?? t('幻灯片母版'),
-      design: { kind: 'master', owner, uses: total, overrides: overridden },
+      design: { kind: 'master', owner, uses: total, overrides: overridden, footers: base.values, footerBoxes: base.boxes },
     } });
     for (const layout of layouts) {
       const linked = pages.filter(page => (page.layoutPart ?? (!page.source ? source.blankLayout : undefined)) === layout.part);
+      const footer = readFooters((await pack.xml(layout.part))!, linked);
       // Only the layout editor exposes the prompt as inline-editable text.
       const slots = layout.objects.map(slot => slot.kind === 'shape'
         ? { ...slot, editableText: true, text: slot.prompt ?? slot.text, name: placeholderName(slot.placeholder!) }
@@ -392,6 +409,7 @@ export async function readMasterSource(source: PptxSource, part: string, pages: 
         background: layout.customBackground ? layout.background : master.background, customBackground: layout.customBackground,
         masterObjects: master.objects, objects, omitted: layout.omitted,
         design: { kind: 'layout', owner, uses: linked.length, overrides: linked.filter(p => p.customBackground).length,
+          footers: footer.values, titleLayout: layout.type === 'title', footerBoxes: footer.boxes,
           reservedIndices: [...new Set([...layout.reservedIndices, ...occupied])] },
       } });
     }
@@ -423,11 +441,12 @@ export async function readPptxDocument(data: ArrayBuffer): Promise<{ presentatio
     const section = { id, name: attr(node, 'name') || t('未命名节') };
     for (const entry of children(child(node, 'sldIdLst'), 'sldId')) sections.set(attr(entry, 'id') ?? '', section);
   }
+  const firstNumber = number(presentation, 'firstSlideNum', 1);
   const slides = await Promise.all(ids.map(async (node, index): Promise<PptxSlideSource> => {
     const relationship = relationshipId(node) ?? '';
     const part = relationships.get(relationship)?.target;
     if (!part) throw new Error(t("缺少第 {0} 张幻灯片的数据。", index + 1));
-    const original = await readSlide(pack, part, index, mainPart, defaults, tableStyles);
+    const original = refreshFields(await readSlide(pack, part, index, mainPart, defaults, tableStyles), firstNumber + index);
     await readReview(pack, mainPart, part, original);
     original.section = sections.get(attr(node, 'id') ?? '');
     return { part, relationship, original };
@@ -457,11 +476,13 @@ export async function readPptxDocument(data: ArrayBuffer): Promise<{ presentatio
       try {
         const { template, paths, reservedIndices } = layoutSkeleton(layout);
         const slide = await readSlide(pack, part, 0, mainPart, defaults, tableStyles, template);
-        // The skeleton omits artwork and protected fields. Map back to the native XML sibling index.
-        const objects = slide.objects.map(shape => ({
+        // Keep footer definitions separate from the editable content placeholders.
+        const disabledFooters = footerRoles.filter(key => ['false', '0'].includes(attr(child(layout, 'hf'), key) ?? ''));
+        const footerSlots = slide.objects.filter(o => isFooter(o.placeholder?.role));
+        const objects = slide.objects.filter(o => !isFooter(o.placeholder?.role)).map(shape => ({
           ...shape, origin: { path: paths[Number(shape.origin!.path)], noGroup: true },
         }));
-        layouts.push({ ...slide, part, type, name, masterPart: master, masterName, objects, reservedIndices,
+        layouts.push({ ...slide, part, type, name, masterPart: master, masterName, objects, footerSlots, disabledFooters, reservedIndices,
           hideMaster: ['0', 'false'].includes(attr(layout, 'showMasterSp') ?? ''),
           customBackground: Boolean(child(child(layout, 'cSld'), 'bg')) });
       } catch {
@@ -471,7 +492,7 @@ export async function readPptxDocument(data: ArrayBuffer): Promise<{ presentatio
   }
   const blank = layouts.find(item => item.masterPart === masterPart && item.type === 'blank');
   return { presentation: { width, height, slides: slides.map((slide) => slide.original) },
-    source: { data, mainPart, slides, layouts, themeParts: [...themeParts], blankLayout: blank?.part, masterPart } };
+    source: { data, mainPart, firstNumber, slides, layouts, themeParts: [...themeParts], blankLayout: blank?.part, masterPart } };
 }
 
 export async function readPptx(data: ArrayBuffer): Promise<Presentation> {
