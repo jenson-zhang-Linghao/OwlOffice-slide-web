@@ -215,6 +215,13 @@
               </div>
             </div>
           </section>
+          <section class="ribbon-group" id="placeholder-tools" aria-label="插入占位符" hidden>
+            <div class="ribbon-group-body">
+              <button type="button" id="insert-placeholder" class="ribbon-large" popovertarget="placeholder-menu" aria-controls="placeholder-menu" aria-expanded="false">
+                <span data-icon="slide-layout"></span><span>插入占位符 <span class="ribbon-caret"></span></span>
+              </button>
+            </div>
+          </section>
           <section class="ribbon-group" role="group" aria-label="整篇主题">
             <div class="ribbon-group-body" id="theme-options"></div>
           </section>
@@ -511,6 +518,12 @@
           </div>
         </form>
       </dialog>
+      <div id="placeholder-menu" class="arrange-menu" popover aria-label="插入占位符">
+        <button type="button" data-placeholder="title"><span data-icon="text"></span>标题</button>
+        <button type="button" data-placeholder="subTitle"><span data-icon="text-middle"></span>副标题</button>
+        <button type="button" data-placeholder="body"><span data-icon="align-left"></span>正文</button>
+        <button type="button" data-placeholder="pic"><span data-icon="picture"></span>图片</button>
+      </div>
       <div id="connector-menu" class="arrange-menu" popover aria-label="连接线">
         <button type="button" data-connector="straightConnector1"><span data-icon="straight"></span>直线</button>
         <button type="button" data-connector="bentConnector3"><span data-icon="elbow"></span>肘形连接符</button>

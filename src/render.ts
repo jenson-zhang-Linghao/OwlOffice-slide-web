@@ -231,7 +231,7 @@ function paintContent(ctx: CanvasRenderingContext2D, object: SlideObject, match:
 }
 
 function paintPrompt(ctx: CanvasRenderingContext2D, object: SlideObject, gallery: boolean, guide = false) {
-  if (object.kind !== 'shape' || !object.placeholder || (!object.editableText && object.placeholder.role !== 'pic') ||
+  if (object.kind !== 'shape' || !object.placeholder || (!guide && !object.editableText && object.placeholder.role !== 'pic') ||
     object.text?.paragraphs.some(p => p.runs.length)) return;
   const { width, height } = object.frame;
   if (width <= 0 || height <= 0) return;
@@ -284,7 +284,6 @@ export function paintSlide(canvas: HTMLCanvasElement, doc: Presentation, slide: 
   }
   if (!slide.hideMaster) for (const object of slide.masterObjects ?? []) paintObject(ctx, object);
   for (const object of slide.layoutObjects ?? []) paintObject(ctx, object);
-  for (const guide of slide.design?.guides ?? []) paintPrompt(ctx, guide, !prompts, true);
   for (const [index, object] of slide.objects.entries()) {
     if (prompts && prompts !== 'gallery' && prompts.cropping === index && object.kind === 'picture') {
       const { width, height } = object.frame;
@@ -301,6 +300,7 @@ export function paintSlide(canvas: HTMLCanvasElement, doc: Presentation, slide: 
       ctx.restore();
     }
     paintObject(ctx, object, prompts && prompts !== 'gallery' && prompts.match?.index === index ? prompts.match : undefined);
-    if (prompts && (prompts === 'gallery' || (!prompts.readOnly && index !== prompts.editing))) paintPrompt(ctx, object, prompts === 'gallery');
+    if (slide.design?.kind === 'layout' && object.placeholder) paintPrompt(ctx, object, !prompts, true);
+    else if (prompts && (prompts === 'gallery' || (!prompts.readOnly && index !== prompts.editing))) paintPrompt(ctx, object, prompts === 'gallery');
   }
 }

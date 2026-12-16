@@ -29,6 +29,8 @@ export const english = {
   "撤销": "Undo",
   "重做": "Redo",
   "母版与版式": "Masters and layouts",
+  "插入占位符": "Insert Placeholder",
+  "此版式已有标题占位符。": "This layout already has a title placeholder.",
   "管理版式": "Manage layouts",
   "新建版式": "New Layout",
   "复制版式": "Duplicate Layout",

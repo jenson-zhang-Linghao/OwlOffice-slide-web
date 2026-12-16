@@ -280,7 +280,7 @@ export interface Slide {
     owner: string;
     uses: number;
     overrides: number;
-    guides?: SlideObject[];
+    reservedIndices?: number[];
     follow?: boolean;
   };
   notes?: string;

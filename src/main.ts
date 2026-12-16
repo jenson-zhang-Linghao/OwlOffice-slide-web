@@ -24,7 +24,8 @@ import { inputBytes, presentationFormat, presentationName } from './slide-input'
 import type { Frame, Point, Presentation, Shape, SlideObject } from './model';
 import { DesignTools } from './design-tools';
 import { changeLayoutTree, clearLinkedBackgrounds, layoutActions, toggleMasterFollow, type LayoutAction } from './master-design';
-import { applyLayout, backgroundPlacement, centeredCrop, slideFromLayout, withBackground } from './slide-design';
+import { applyLayout, backgroundPlacement, canAddPlaceholder, centeredCrop, createLayoutPlaceholder,
+  pasteLayoutPlaceholder, slideFromLayout, syncLayoutPlaceholders, withBackground, type LayoutRole } from './slide-design';
 import type { ThemePreset } from './themes';
 import { readMasterSource, readPptxDocument, type SlideLayout } from './pptx';
 import { paintSlide } from './render';
@@ -65,6 +66,8 @@ const replacementFile = byId<HTMLInputElement>('replacement-file');
 const thumbnails = byId('thumbnails');
 const slideMenu = byId('slide-menu');
 const layoutMenu = byId('layout-menu');
+const placeholderMenu = byId('placeholder-menu');
+const placeholderButtons = placeholderMenu.querySelectorAll<HTMLButtonElement>('[data-placeholder]');
 const layoutButtons = document.querySelectorAll<HTMLButtonElement>('[data-layout-action]');
 const sectionForm = byId<HTMLFormElement>('section-form');
 const sectionInput = byId<HTMLInputElement>('section-name');
@@ -615,7 +618,14 @@ function syncEditorControls() {
   review.sync(!masterMode ? deck?.slides : undefined, page, enabled && !masterMode, browsing && !loading);
   syncAlignment(count);
   search.sync(deck, enabled);
+  byId('placeholder-tools').hidden = !masterMode || slide?.design?.kind !== 'layout';
+  byId<HTMLButtonElement>('insert-placeholder').disabled = !enabled;
   if (masterMode && editor) {
+    for (const button of placeholderButtons) {
+      const available = slide && canAddPlaceholder(slide, button.dataset.placeholder!);
+      button.disabled = !enabled || !available;
+      button.title = !available && button.dataset.placeholder === 'title' ? t('此版式已有标题占位符。') : '';
+    }
     const actions = layoutActions(editor.document.slides, page);
     for (const button of layoutButtons) {
       const action = button.dataset.layoutAction as LayoutAction;
@@ -761,7 +771,7 @@ async function insertPicture(file: File, replace = false) {
       canvas.focus({ preventScroll: true });
       return;
     }
-    if (target !== undefined && slot?.kind === 'shape' && slot.placeholder?.role === 'pic') {
+    if (!slide.design && target !== undefined && slot?.kind === 'shape' && slot.placeholder?.role === 'pic') {
       if (slide.objects[target] !== slot) return;
       const objects = slide.objects.slice();
       objects[target] = { kind: 'picture', linkKey: slot.linkKey, name: file.name, frame: slot.frame, placeholder: slot.placeholder,
@@ -854,7 +864,7 @@ function deleteObjects() {
 
 function selectedObjectCopies(slide: EditableSlide) {
   return slide.objects.flatMap((object, index) => selector.indices.has(index) && editableObject(slide, object)
-    ? [copySlideObject(object, slide.source?.part)] : []);
+    ? [slide.design && object.placeholder ? object : copySlideObject(object, slide.source?.part)] : []);
 }
 
 function pasteObjects(copies: SlideObject[], offset: number, point?: Point) {
@@ -865,7 +875,16 @@ function pasteObjects(copies: SlideObject[], offset: number, point?: Point) {
     Math.max(0, Math.min(point[0], deck.width - bounds.width)) - bounds.x,
     Math.max(0, Math.min(point[1], deck.height - bounds.height)) - bounds.y,
   ] : [offset, offset];
-  const pasted = relinkCopies(copies.map((object) => displaceObject(copySlideObject(object), delta)));
+  const items: SlideObject[] = [];
+  for (const object of copies) {
+    if (!object.placeholder) items.push(displaceObject(copySlideObject(object), delta));
+    else {
+      const slot = pasteLayoutPlaceholder({ ...slide, objects: [...slide.objects, ...items] }, object, deck);
+      if (slot) items.push(displaceObject(slot, delta));
+    }
+  }
+  if (!items.length) return;
+  const pasted = relinkCopies(items);
   const selection = new Set(pasted.map((_, index) => slide.objects.length + index));
   replaceCurrentSlide({ ...slide, objects: [...slide.objects, ...pasted] }, selection);
   canvas.focus({ preventScroll: true });
@@ -1046,7 +1065,9 @@ async function updateDesign(action: 'enter' | 'apply' | 'cancel' | ThemePreset) 
       const edit = typeof action === 'string' ? { master: session } : { theme: action };
       // Work on a snapshot so errors and cancellation cannot alter the parent.
       const doc = masterMode ? { ...parent.document,
-        slides: clearLinkedBackgrounds(parent.document.slides, parent.source, session.document.slides) } : parent.document;
+        slides: clearLinkedBackgrounds(
+          syncLayoutPlaceholders(parent.document.slides, session.document.slides, parent.source.blankLayout),
+          parent.source, session.document.slides) } : parent.document;
       const blob = await writePptx(doc, parent.source, edit);
       const result = await readPptxDocument(await blob.arrayBuffer());
       if (masterMode) {
@@ -1119,6 +1140,18 @@ function runLayoutAction(action: LayoutAction, name?: string) {
   editor.apply(page, change.slides);
   refreshDocument(change.index);
   thumbButtons[page]?.focus({ preventScroll: true });
+}
+
+bindRibbonPopover(byId('insert-placeholder'), placeholderMenu);
+for (const button of placeholderButtons) {
+  button.onclick = () => {
+    placeholderMenu.hidePopover();
+    inlineText.finish();
+    const slide = editableSlide();
+    if (!canEdit() || !deck || !slide || !masterMode) return;
+    const slot = createLayoutPlaceholder(slide, button.dataset.placeholder as LayoutRole, deck);
+    if (slot) insertObject(slide, slot);
+  };
 }
 
 for (const button of layoutButtons) {
@@ -1326,6 +1359,7 @@ function beginText(index: number, point?: Point) {
       if (object.cells[position]?.editableText) inlineText.beginCell(index, object, position, point);
       return;
     }
+    if (slide.design && object?.placeholder) return;
     if (object?.kind === 'shape' && object.placeholder?.role === 'pic') {
       pictureFile.click();
       return;

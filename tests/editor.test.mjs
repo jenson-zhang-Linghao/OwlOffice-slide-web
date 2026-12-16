@@ -11,7 +11,7 @@ const { editObjectText, createTextBox, objectText } = await server.ssrLoadModule
 const { alignFrames } = await server.ssrLoadModule('/src/align.ts');
 const { destination } = await server.ssrLoadModule('/src/thumbnail-order.ts');
 const { textAxes, layoutCarets, closestLine, paintText } = await server.ssrLoadModule('/src/text-layout.ts');
-const { applyLayout, slideFromLayout, withBackground, centeredCrop, backgroundPlacement, masterBackgroundScope } = await server.ssrLoadModule('/src/slide-design.ts');
+const { applyLayout, createLayoutPlaceholder, pasteLayoutPlaceholder, syncLayoutPlaceholders, slideFromLayout, withBackground, centeredCrop, backgroundPlacement, masterBackgroundScope } = await server.ssrLoadModule('/src/slide-design.ts');
 const { dragCrop, resetCrop, fillCrop, canCrop } = await server.ssrLoadModule('/src/picture-edit.ts');
 const { flipFrames, setDimension, snapMove, unitsPerCm } = await server.ssrLoadModule('/src/object-format.ts');
 const { resizeHandles, selectionFrame, objectWithFrame } = await server.ssrLoadModule('/src/object-resize.ts');
@@ -1469,9 +1469,9 @@ test('the layout tree inserts into the correct family and protects used and last
   assert.deepEqual(changeLayoutTree(renamed.slides, 3, 'delete').slides, slides);
 });
 
-test('layout duplication preserves artwork and guides while keeping the original source for export', () => {
+test('layout duplication preserves artwork and reserved field indices while keeping the original source for export', () => {
   const layout = designNode('m', 'content', 2, 1);
-  layout.design.guides = [textShape('')];
+  layout.design.reservedIndices = [10, 11, 12];
   layout.objects = [textShape('mark')];
   const slides = [designNode('m', 'm'), layout];
   const duplicate = changeLayoutTree(slides, 1, 'duplicate').slides[2];
@@ -1479,7 +1479,7 @@ test('layout duplication preserves artwork and guides while keeping the original
   assert.equal(duplicate.duplicate, true);
   assert.equal(duplicate.design.uses, 0);
   assert.equal(duplicate.design.overrides, 0);
-  assert.equal(duplicate.design.guides, layout.design.guides);
+  assert.equal(duplicate.design.reservedIndices, layout.design.reservedIndices);
   assert.equal(duplicate.objects, layout.objects);
   assert.equal(layout.design.uses, 2);
   assert.equal(slides.length, 2);
@@ -1521,4 +1521,95 @@ test('clearing linked page backgrounds distinguishes the chosen layout from sibl
   assert.equal(family[2], pages[2]);
   assert.ok(pages.every(p => p.customBackground));
   assert.equal(inheritMasterDesign(drafts)[1].masterObjects, drafts[0].objects);
+});
+
+test('layout slots reserve hidden field and slide indices and allow only one title', () => {
+  const layout = designNode('m', 'layout');
+  layout.design.reservedIndices = [1, 3, 4];
+  const size = { width: 960, height: 540 };
+  assert.equal(createLayoutPlaceholder(designNode('m', 'm'), 'body', size), undefined);
+  for (const role of ['title', 'subTitle', 'body', 'pic', 'body']) {
+    const object = createLayoutPlaceholder(layout, role, size);
+    assert.equal(object.editableText, false);
+    const { x, y, width, height } = object.frame;
+    assert.ok(x >= 0 && y >= 0 && x + width <= size.width && y + height <= size.height);
+    layout.objects.push(object);
+  }
+  assert.deepEqual(layout.objects.map(o => o.placeholder.index), [0, 2, 5, 6, 7]);
+  assert.equal(createLayoutPlaceholder(layout, 'title', size), undefined);
+  layout.objects = [slot('ctrTitle', 9)];
+  assert.equal(createLayoutPlaceholder(layout, 'title', size), undefined);
+});
+
+test('apply master only follows unmodified frames and new slots on linked pages', () => {
+  const draft = designNode('m', 'used');
+  const title = slot('title', 0, 30), absent = slot('body', 1, 60);
+  draft.source.original.objects = [title, absent];
+  draft.objects = [slot('title', 0, 55), absent, slot('pic', 2), slot('body', 3)];
+  const free = textShape('caption');
+  const page = { layoutPart: 'used', objects: [title, free] };
+  const other = { ...page, layoutPart: 'other' };
+  const local = slot('title', 0, 121);
+  const pages = [page, { ...page, objects: [local] }, other, { objects: [] }];
+  const copy = { ...draft, duplicate: true, objects: [] };
+  const [updated, custom, untouched, blank] = syncLayoutPlaceholders(pages, [draft, copy], 'used');
+  assert.deepEqual(updated.objects.map(o => o.placeholder?.index), [2, 3, 0, undefined]);
+  assert.equal(updated.objects[0].editableText, false);
+  assert.equal(updated.objects[1].editableText, true);
+  assert.equal(updated.objects[2].frame.x, 55);
+  assert.equal(updated.objects[3], free);
+  assert.equal(title.frame.x, 30);
+  assert.equal(custom.objects[2], local);
+  assert.equal(untouched, other);
+  assert.equal(blank.objects.length, 2);
+  assert.equal(syncLayoutPlaceholders([page], [copy])[0], page);
+});
+
+test('removing slots keeps filled content as free objects and protects fields', () => {
+  const draft = designNode('m', 'layout');
+  draft.source.original.objects = [slot('title', 0), slot('body', 1), slot('pic', 2), slot('body', 3)];
+  const filled = { ...textShape('keep'), placeholder: { role: 'body', index: 1 } };
+  const photo = { kind: 'picture', placeholder: { role: 'pic', index: 2 }, frame: frame(15, 20) };
+  const field = { ...slot('body', 3), editableText: false };
+  const page = { layoutPart: 'layout', objects: [slot('title', 0), filled, photo, field] };
+  const [updated] = syncLayoutPlaceholders([page], [draft]);
+  assert.deepEqual(updated.objects, [{ ...filled, placeholder: undefined }, { ...photo, placeholder: undefined }, field]);
+  assert.equal(objectText(updated.objects[0]), 'keep');
+  assert.equal(page.objects.length, 4);
+});
+
+test('a slide created from a layout never reuses layout XML paths or shape IDs', () => {
+  const native = { ...slot('title', 0), origin: { path: '5' }, linkKey: '22' };
+  const [copy] = slideFromLayout(layout('title', [native])).objects;
+  assert.equal(copy.origin, undefined);
+  assert.equal(copy.linkKey, undefined);
+  assert.deepEqual(copy.placeholder, native.placeholder);
+  assert.equal(native.origin.path, '5');
+});
+
+test('cut restores a native slot, duplicate gets a fresh index and preserves its role', () => {
+  const draft = designNode('m', 'layout');
+  const item = { ...slot('obj', 1), origin: { path: '2', noGroup: true } };
+  draft.source.original.objects = [item];
+  draft.design.reservedIndices = [1];
+  const size = { width: 800, height: 500 };
+  assert.equal(pasteLayoutPlaceholder(draft, item, size), item);
+  draft.objects = [item];
+  const copy = pasteLayoutPlaceholder(draft, item, size);
+  assert.deepEqual(copy.placeholder, { role: 'obj', index: 2 });
+  assert.equal(copy.origin, undefined);
+  assert.equal(pasteLayoutPlaceholder(designNode('m', 'm'), item, size), undefined);
+});
+
+test('picture slot resize recomputes automatic center crop and retains manual crop', () => {
+  const draft = designNode('m', 'layout');
+  const original = { ...slot('pic', 2), frame: frame(0, 40) };
+  draft.source.original.objects = [original];
+  draft.objects = [{ ...original, frame: frame(0, 20) }];
+  const page = crop => ({ layoutPart: 'layout', objects: [{ ...photo(), frame: original.frame,
+    placeholder: original.placeholder, fill: { ...photo().fill, crop } }] });
+  const manual = [0.05, 0, 0.45, 0];
+  const [auto, edited] = syncLayoutPlaceholders([page([0.25, 0, 0.25, 0]), page(manual)], [draft]);
+  assert.deepEqual(auto.objects[0].fill.crop, [0.375, 0, 0.375, 0]);
+  assert.deepEqual(edited.objects[0].fill.crop, manual);
 });

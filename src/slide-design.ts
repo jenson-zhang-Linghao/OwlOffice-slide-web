@@ -46,7 +46,7 @@ export function backgroundPlacement(slide: Pick<Frame, 'width' | 'height'>,
 
 function createSlots(layout: SlideLayout): SlideObject[] {
   return layout.objects.map(object => ({
-    ...object, linkKey: undefined, name: object.placeholder ? placeholderName(object.placeholder) : object.name,
+    ...object, origin: undefined, linkKey: undefined, name: object.placeholder ? placeholderName(object.placeholder) : object.name,
   }));
 }
 
@@ -115,7 +115,7 @@ export function applyLayout(slide: EditableSlide, layout: SlideLayout): Editable
   for (const object of slide.objects) {
     const target = targets.get(object);
     if (target) {
-      const updated = { ...objectWithFrame(object, target.frame), placeholder: target.placeholder };
+      const updated = { ...fitSlot(object, target.frame), placeholder: target.placeholder };
       if (updated.kind === 'shape' && updated.text && target.kind === 'shape' && target.text &&
         updated.text.direction !== target.text.direction) {
         updated.text = { ...updated.text, direction: target.text.direction };
@@ -138,4 +138,110 @@ export function applyLayout(slide: EditableSlide, layout: SlideLayout): Editable
   result.background = slide.customBackground ? slide.background : layout.background;
   if (slide.backgroundOverride) return withBackground(result, slide.backgroundOverride);
   return result;
+}
+
+export type LayoutRole = 'title' | 'subTitle' | 'body' | 'pic';
+
+export function canAddPlaceholder(slide: EditableSlide, role: string) {
+  return slide.design?.kind === 'layout' && (role !== 'title' ||
+    !slide.objects.some(object => object.placeholder && title(object.placeholder)));
+}
+
+export function createLayoutPlaceholder(slide: EditableSlide, role: LayoutRole,
+  size: Pick<Frame, 'width' | 'height'>): SlideObject | undefined {
+  if (!canAddPlaceholder(slide, role)) return;
+  // Reserve hidden fields and existing slide bindings, even after removing a slot in this draft.
+  const used = new Set(slide.design?.reservedIndices);
+  let count = 0;
+  for (const { placeholder } of slide.objects) {
+    if (!placeholder) continue;
+    used.add(placeholder.index);
+    if (placeholder.role === role) count++;
+  }
+  let index = role === 'title' ? 0 : 1;
+  while (used.has(index)) index++;
+  const placeholder = { role, index };
+  const [left, top, width, height] = {
+    title: [0.06, 0.05, 0.88, 0.15], subTitle: [0.06, 0.21, 0.88, 0.1],
+    body: [0.06, 0.34, 0.42, 0.56], pic: [0.52, 0.34, 0.42, 0.56],
+  }[role];
+  const dx = (count % 5) * 0.012;
+  return { kind: 'shape', geometry: 'rect', editableText: false, placeholder, name: placeholderName(placeholder),
+    frame: { x: size.width * (left + dx), y: size.height * (top + dx),
+      width: size.width * width, height: size.height * height, rotation: 0, flipX: false, flipY: false } };
+}
+
+export function pasteLayoutPlaceholder(slide: EditableSlide, object: SlideObject, size: Pick<Frame, 'width' | 'height'>) {
+  const ph = object.placeholder;
+  if (!ph || !canAddPlaceholder(slide, title(ph) ? 'title' : ph.role)) return;
+  // Cutting and pasting within the original layout must keep the XML and linked content.
+  if (object.origin && slide.source?.original.objects.some(o => o.origin === object.origin) &&
+    !slide.objects.some(o => o.placeholder?.index === ph.index)) return object;
+  const role = title(ph) ? 'title' : ph.role === 'pic' || ph.role === 'subTitle' ? ph.role : 'body';
+  const copy = createLayoutPlaceholder(slide, role, size);
+  if (copy?.placeholder) return { ...copy, frame: object.frame, placeholder: { ...ph, index: copy.placeholder.index } };
+}
+
+function sameFrame(a: Frame, b: Frame) {
+  return a.flipX === b.flipX && a.flipY === b.flipY &&
+    (['x', 'y', 'width', 'height', 'rotation'] as const).every(k => Math.abs(a[k] - b[k]) < 0.001);
+}
+
+function fitSlot(object: SlideObject, frame: Frame) {
+  const updated = objectWithFrame(object, frame);
+  if (updated.kind !== 'picture' || (frame.width === object.frame.width && frame.height === object.frame.height)) return updated;
+  const { image, crop } = updated.fill;
+  const centered = (area: Frame) => centeredCrop(area, image.naturalWidth, image.naturalHeight);
+  // Retain manual crops. Only recompute the automatic center crop on resize.
+  if (!centered(object.frame).every((n, i) => Math.abs(n - crop[i]) < 0.00002)) return updated;
+  return { ...updated, fill: { ...updated.fill, crop: centered(frame) } };
+}
+
+// Applying an edited layout is incremental. Reset Layout remains the explicit way to
+// replace local positioning and restore previously deleted slots.
+export function syncLayoutPlaceholders(pages: EditableSlide[], drafts: EditableSlide[], blankLayout?: string) {
+  const byIndex = (objects: SlideObject[]) => new Map(objects.flatMap(o =>
+    o.placeholder ? [[o.placeholder.index, o] as const] : []));
+  const changes = new Map<string, { before: Map<number, SlideObject>; after: Map<number, SlideObject> }>();
+  for (const draft of drafts) {
+    if (draft.design?.kind !== 'layout' || !draft.source || draft.duplicate) continue;
+    const original = draft.source.original.objects;
+    if (original === draft.objects) continue;
+    const before = byIndex(original), after = byIndex(draft.objects);
+    if (before.size !== after.size || [...before].some(([id, o]) => after.get(id) !== o)) {
+      changes.set(draft.source.part, { before, after });
+    }
+  }
+  return pages.map(page => {
+    const part = page.layoutPart ?? (!page.source ? blankLayout : undefined);
+    const change = part && changes.get(part);
+    if (!change) return page;
+    const { before, after } = change;
+    const occupied = byIndex(page.objects);
+    const added: SlideObject[] = [];
+    for (const [id, slot] of after) {
+      if (before.has(id) || occupied.has(id) || slot.kind !== 'shape') continue;
+      added.push({ ...slot, origin: undefined, linkKey: undefined, editableText: slot.placeholder!.role !== 'pic' });
+    }
+    const objects: SlideObject[] = [];
+    for (const object of page.objects) {
+      const ph = object.placeholder;
+      const old = ph && before.get(ph.index);
+      if (!ph || !old || !editableObject(page, object) || (object.kind !== 'shape' && object.kind !== 'picture') ||
+        (object.kind === 'shape' && !object.editableText && ph.role !== 'pic')) {
+        objects.push(object);
+        continue;
+      }
+      const slot = after.get(ph.index);
+      if (!slot) {
+        if (object.kind === 'picture' || objectText(object) || object.fill || object.stroke) {
+          objects.push({ ...object, placeholder: undefined });
+        }
+      } else if (!sameFrame(old.frame, slot.frame) && sameFrame(object.frame, old.frame)) {
+        objects.push(fitSlot(object, slot.frame));
+      } else objects.push(object);
+    }
+    if (!added.length && objects.length === page.objects.length && objects.every((o, i) => o === page.objects[i])) return page;
+    return { ...page, objects: followConnections(page.objects, [...added, ...objects]) };
+  });
 }

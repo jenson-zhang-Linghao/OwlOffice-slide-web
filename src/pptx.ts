@@ -1,5 +1,5 @@
 import { t } from './i18n';
-import { layoutName, masterBackgroundScope } from './slide-design';
+import { layoutName, masterBackgroundScope, placeholderName } from './slide-design';
 import type { EditableSlide } from './edit-session';
 import type { Frame, Presentation, Slide, SlideObject, SlideSection } from './model';
 import { drawingFillNode, readEffects, readFill, readImageFill, readStroke, readTheme, themeFontPalette, type Theme } from './drawing';
@@ -260,6 +260,7 @@ export interface SlideLayout extends Slide {
   part: string;
   masterPart: string;
   masterName: string;
+  reservedIndices: number[];
   type: string;
 }
 
@@ -318,10 +319,15 @@ function layoutSkeleton(layout: Element) {
   const slide = doc.createElementNS(ns, 'p:sld');
   const content = slide.appendChild(doc.createElementNS(ns, 'p:cSld'));
   const tree = content.appendChild(doc.createElementNS(ns, 'p:spTree'));
-  for (const shape of children(child(child(layout, 'cSld'), 'spTree'), 'sp')) {
+  const paths: string[] = [], reservedIndices: number[] = [];
+  const nodes = Array.from(child(child(layout, 'cSld'), 'spTree')?.children ?? []);
+  for (const [index, shape] of nodes.entries()) {
     const ph = placeholder(shape);
+    if (ph) reservedIndices.push(number(ph, 'idx'));
+    if (shape.localName !== 'sp') continue;
     const role = attr(ph, 'type') ?? 'obj';
     if (!ph || !['title', 'ctrTitle', 'subTitle', 'body', 'obj', 'pic'].includes(role)) continue;
+    paths.push(String(index));
     const copy = tree.appendChild(shape.cloneNode(false) as Element);
     copy.append(shape.firstElementChild!.cloneNode(true), doc.createElementNS(ns, 'p:spPr'));
     const text = copy.appendChild(doc.createElementNS(ns, 'p:txBody'));
@@ -329,7 +335,7 @@ function layoutSkeleton(layout: Element) {
       : 'http://schemas.openxmlformats.org/drawingml/2006/main';
     for (const name of ['bodyPr', 'lstStyle', 'p']) text.append(doc.createElementNS(drawing, 'a:' + name));
   }
-  return slide;
+  return { template: slide, paths, reservedIndices };
 }
 
 // Expose only shared artwork. Placeholder samples and text styles stay in the master XML.
@@ -364,12 +370,15 @@ export async function readMasterSource(source: PptxSource, part: string, pages: 
     } });
     for (const layout of layouts) {
       const linked = pages.filter(page => (page.layoutPart ?? (!page.source ? source.blankLayout : undefined)) === layout.part);
+      const slots = layout.objects.map(slot => ({ ...slot, editableText: false, name: placeholderName(slot.placeholder!) }));
+      const objects = [...layout.layoutObjects ?? [], ...slots].sort((a, b) => Number(a.origin?.path) - Number(b.origin?.path));
+      const occupied = linked.flatMap(page => page.objects.flatMap(o => o.placeholder ? [o.placeholder.index] : []));
       slides.push({ part: layout.part, relationship: '', original: {
         name: layoutName(layout), fontPalette: layout.fontPalette, hideMaster: layout.hideMaster,
         background: layout.customBackground ? layout.background : master.background, customBackground: layout.customBackground,
-        masterObjects: master.objects, objects: layout.layoutObjects ?? [], omitted: layout.omitted,
+        masterObjects: master.objects, objects, omitted: layout.omitted,
         design: { kind: 'layout', owner, uses: linked.length, overrides: linked.filter(p => p.customBackground).length,
-          guides: layout.objects },
+          reservedIndices: [...new Set([...layout.reservedIndices, ...occupied])] },
       } });
     }
   }
@@ -432,9 +441,13 @@ export async function readPptxDocument(data: ArrayBuffer): Promise<{ presentatio
       const type = attr(layout, 'type') ?? 'cust';
       const name = attr(child(layout, 'cSld'), 'name') || attr(layout, 'matchingName') || t('自定义版式');
       try {
-        const slide = await readSlide(pack, part, 0, mainPart, defaults, tableStyles, layoutSkeleton(layout));
-        const objects = slide.objects.map(({ origin: _origin, ...shape }) => shape);
-        layouts.push({ ...slide, part, type, name, masterPart: master, masterName, objects,
+        const { template, paths, reservedIndices } = layoutSkeleton(layout);
+        const slide = await readSlide(pack, part, 0, mainPart, defaults, tableStyles, template);
+        // The skeleton omits artwork and protected fields. Map back to the native XML sibling index.
+        const objects = slide.objects.map(shape => ({
+          ...shape, origin: { path: paths[Number(shape.origin!.path)], noGroup: true },
+        }));
+        layouts.push({ ...slide, part, type, name, masterPart: master, masterName, objects, reservedIndices,
           hideMaster: ['0', 'false'].includes(attr(layout, 'showMasterSp') ?? ''),
           customBackground: Boolean(child(child(layout, 'cSld'), 'bg')) });
       } catch {
