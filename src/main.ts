@@ -37,6 +37,7 @@ import { readPictureFile } from './image';
 import { InlineTextEditor } from './inline-text';
 import { displaceObject, ObjectSelector } from './object-selection';
 import { ObjectContextMenu, type ObjectAction } from './object-menu';
+import { BodyLevelPane } from './body-level-pane';
 import { SelectionPane } from './selection-pane';
 import { objectWithFrame, selectionFrame } from './object-resize';
 import { rotationStep } from './object-rotation';
@@ -188,6 +189,15 @@ const search = new SearchPane(index => selectPage(index, true), schedulePaint, (
   return result.count;
 });
 const design = new DesignTools({ repaint: schedulePaint, layout: chooseLayout, background: changeBackground, theme: preset => void updateDesign(preset) });
+const levelPane = new BodyLevelPane(() => {
+  inlineText.finish();
+  selector.clear();
+  selectionPane.open = false;
+  selectionPane.sync(editableSlide(), selector.indices);
+  search.close();
+  chartTools.close();
+  syncEditorControls();
+}, next => replaceCurrentSlide(next));
 let notesSession: EditablePresentation | undefined;
 const review = new ReviewTools({
   prepare: () => {
@@ -252,6 +262,7 @@ function paint() {
   const actual = Math.max(0.01, scale ?? fitScale);
   const width = Math.max(1, Math.round(deck.width * actual));
   const height = Math.max(1, Math.round(deck.height * actual));
+  paper.style.setProperty('--slide-scale', String(actual));
   canvas.style.width = `${width}px`;
   canvas.style.height = `${height}px`;
   const slide = deck.slides[page];
@@ -622,6 +633,8 @@ function syncEditorControls() {
   review.sync(!masterMode ? deck?.slides : undefined, page, enabled && !masterMode, browsing && !loading);
   syncAlignment(count);
   search.sync(deck, enabled);
+  if (count || inlineText.active) levelPane.close();
+  levelPane.sync(slide);
   byId('placeholder-tools').hidden = !masterMode || slide?.design?.kind !== 'layout';
   byId<HTMLButtonElement>('insert-placeholder').disabled = !enabled;
   if (masterMode && editor) {
@@ -944,6 +957,7 @@ function runObjectAction(action: ObjectAction) {
       search.close();
       chartTools.close();
       review.closeComments();
+      levelPane.close();
       selectionPane.open = true;
       syncEditorControls();
       (pane.querySelector<HTMLElement>('[data-selected] .selection-label') ?? pane.querySelector<HTMLElement>('.selection-label'))
@@ -1618,6 +1632,7 @@ byId('toggle-selection-pane').addEventListener('click', () => {
   search.close();
   chartTools.close();
   review.closeComments();
+  levelPane.close();
   selectionPane.open = !selectionPane.open;
   syncEditorControls();
 });
@@ -1658,6 +1673,7 @@ function openSearch(replacing: boolean) {
   syncEditorControls();
   chartTools.close();
   review.closeComments();
+  levelPane.close();
   search.open(replacing, query);
 }
 for (const id of ['find', 'replace']) byId(id).onmousedown = event => event.preventDefault();
@@ -1865,6 +1881,7 @@ for (const step of [ribbonBack, ribbonForward]) {
 
 const ribbonTabs = Array.from(byId('ribbon-tabs').querySelectorAll<HTMLButtonElement>('[role="tab"]'));
 function selectTab(selected: HTMLButtonElement) {
+  if (selected.id !== 'tab-design') levelPane.close();
   for (const tab of ribbonTabs) {
     const isSelected = tab === selected;
     tab.setAttribute('aria-selected', String(isSelected));
@@ -1925,6 +1942,7 @@ document.addEventListener('keydown', (event) => {
       !document.querySelector(':popover-open, dialog[open]')) {
     event.preventDefault();
     if (selector.cancelGesture()) return;
+    if (levelPane.open) { levelPane.close(); return; }
     if (selector.indices.size) selector.clear();
     else void updateDesign('apply');
     return;

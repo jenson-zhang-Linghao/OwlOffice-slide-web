@@ -1,3 +1,4 @@
+import { withBodyLevel } from './body-levels';
 import { inheritMasterDesign } from './master-design';
 import type { Fill, Paragraph, Presentation, Shape, Slide, SlideObject, TextBody, TextStyle } from './model';
 import type { FontColor } from './font-colors';
@@ -61,7 +62,9 @@ export function editObjectText(shape: SlideObject & Shape, change: TextEdit): Sl
     if (index && source === updated[index - 1].source && paragraph.list?.kind === 'number' && paragraph.list.restart) {
       paragraph = { ...paragraph, list: { kind: 'number', type: paragraph.list.type } };
     }
-    return { ...paragraph, runs: runs.map(({ text, format }) => ({ text, style: format ?? paragraph.style })) };
+    const result = { ...paragraph, runs: runs.map(({ text, format }) => ({ text, style: format ?? paragraph.style })) };
+    return body.levels && !('text' in change) && change.paragraph?.indentStep
+      ? withBodyLevel(result, body.paragraphs[index], body.levels) : result;
   });
   return { ...shape, text: { ...body, paragraphs: numberParagraphs(paragraphs) },
     textEdits: shape.origin ? [...(shape.textEdits ?? []), change] : undefined };

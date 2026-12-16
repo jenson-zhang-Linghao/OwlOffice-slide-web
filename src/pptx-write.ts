@@ -1,4 +1,5 @@
 import { t } from './i18n';
+import { runOverrides, sameList } from './body-levels';
 import { prepareLayouts, type MasterDraft } from './master-package';
 import { reviewChanged, reviewWriter } from './pptx-review';
 import { chartWorkbook, chartXml } from './chart-package';
@@ -11,7 +12,7 @@ import { newSection } from './slide-batch';
 import { objectText, type EditablePresentation, type EditableSlide, type SlideBackground } from './edit-session';
 import { changedRange, formatText, mergeRunStyles, joinText, replaceText, type ParagraphStyle, type RunStyle, type TextEdit, type TextLine } from './edit-text';
 import { cssToHex } from './font-colors';
-import type { EmbeddedPicture, Frame, Group, Insets, Paragraph, Picture, Shape, SlideObject, Table, TableBorder, TableCell, TextBody } from './model';
+import type { EmbeddedPicture, Frame, Group, Insets, Paragraph, Picture, Shape, SlideObject, Table, TableBorder, TableCell, TextBody, TextStyle } from './model';
 import { attr, child, children, number, relationshipId, relationshipPath, resolvePart } from './ooxml';
 import type { PptxSource } from './pptx';
 
@@ -196,6 +197,32 @@ function writeList(props: Element, paragraph: Paragraph, ns: Namespaces, replace
   props.insertBefore(node, after);
 }
 
+function writeBodyLevels(master: Element, original: Paragraph[], levels: Paragraph[], ns: Namespaces) {
+  if (levels.every((level, index) => level === original[index])) return;
+  const styles = child(master, 'txStyles') ?? master.insertBefore(element(master, ns.p, 'p:txStyles'), child(master, 'extLst') ?? null);
+  const body = child(styles, 'bodyStyle') ?? styles.insertBefore(element(styles, ns.p, 'p:bodyStyle'),
+    child(styles, 'otherStyle') ?? child(styles, 'extLst') ?? null);
+  levels.forEach((level, i) => {
+    const old = original[i];
+    if (level === old) return;
+    const tag = `lvl${i + 1}pPr`;
+    const after = Array.from(body.children).find(c => c.localName === 'extLst' ||
+      Number(/^lvl([1-9])pPr$/.exec(c.localName)?.[1]) > i + 1);
+    const props = child(body, tag) ?? body.insertBefore(element(body, ns.a, 'a:' + tag), after ?? null);
+    if (!sameList(old.list, level.list)) {
+      writeList(props, level, ns, true);
+      props.removeAttribute('lvl');
+    }
+    if (level.indent !== old.indent) props.setAttribute('marL', String(Math.round(level.indent * 9525)));
+    if (level.firstLineIndent !== old.firstLineIndent) props.setAttribute('indent', String(Math.round(level.firstLineIndent * 9525)));
+    const patch = runOverrides(old.style, level.style);
+    if (Object.keys(patch).length) {
+      const defaults = child(props, 'defRPr') ?? props.insertBefore(element(props, ns.a, 'a:defRPr'), child(props, 'extLst') ?? null);
+      applyRunStyle(defaults, patch, ns);
+    }
+  });
+}
+
 function applyParagraphStyle(props: Element, style: ParagraphStyle, ns: Namespaces, reduction = 0) {
   const alignments: Partial<Record<NonNullable<ParagraphStyle['align']>, string>> = { left: 'l', center: 'ctr', right: 'r', justify: 'just', distributed: 'dist' };
   if (style.align && alignments[style.align]) props.setAttribute('algn', alignments[style.align]!);
@@ -257,7 +284,8 @@ function setText(body: Element, value: string, ns: Namespaces, metrics: TextBody
       if (patch) applyParagraphStyle(pPr, patch, ns, metrics?.lineReduction);
       const paragraph = metrics?.paragraphs[index];
       if (paragraph && (patch?.list !== undefined || patch?.indentStep)) {
-        writeList(pPr, paragraph, ns, patch.list !== undefined);
+        if (metrics?.levels && patch.list === undefined) pPr.setAttribute('lvl', String(paragraph.level ?? 0));
+        else writeList(pPr, paragraph, ns, patch.list !== undefined);
       } else if (index && next[index - 1].source === source) {
         child(pPr, 'buAutoNum')?.removeAttribute('startAt');
       }
@@ -369,27 +397,42 @@ function makeShape(tree: Element, shape: Shape & SlideObject, id: number, ns: Na
   const body = child(node, 'txBody')!;
   const slot = layout && !!shape.placeholder;
   if (slot) markLayoutPrompt(node, shape);
-  writeNewText(body, shape.text, ns, slot);
+  writeNewText(body, shape.text, ns, slot, !layout && !!shape.placeholder);
   return node;
 }
 
-function writeNewText(body: Element, textBody: TextBody | undefined, ns: Namespaces, layoutSlot = false) {
+function writeNewText(body: Element, textBody: TextBody | undefined, ns: Namespaces, layoutSlot = false, inherit = false) {
   if (textBody) writeBodyLayout(body, textBody, ns);
   for (const paragraph of textBody?.paragraphs ?? []) {
     const p = body.appendChild(element(body, ns.a, 'a:p'));
     const pPr = p.appendChild(element(p, ns.a, 'a:pPr'));
-    applyParagraphStyle(pPr, paragraph, ns);
-    // Unmarked prompt paragraphs otherwise inherit bullets from the master body style.
-    if (layoutSlot || paragraph.list !== undefined || paragraph.indent || paragraph.level) writeList(pPr, paragraph, ns, true);
-    // New text boxes have their own defaults. A later clear-format must restore them after reopening.
-    applyRunStyle(pPr.appendChild(element(pPr, ns.a, 'a:defRPr')), paragraph.defaultStyle ?? paragraph.style, ns);
+    const base = inherit ? textBody?.levels?.[paragraph.level ?? 0] : undefined;
+    if (base) {
+      pPr.setAttribute('lvl', String(paragraph.level ?? 0));
+      applyParagraphStyle(pPr, {
+        align: paragraph.align !== base.align ? paragraph.align : undefined,
+        before: paragraph.before !== base.before ? paragraph.before : undefined,
+        after: paragraph.after !== base.after ? paragraph.after : undefined,
+        lineSpacing: paragraph.lineSpacing?.value !== base.lineSpacing?.value ||
+          paragraph.lineSpacing?.relative !== base.lineSpacing?.relative ? paragraph.lineSpacing : undefined,
+      }, ns);
+      if (!sameList(paragraph.list, base.list) || paragraph.indent !== base.indent ||
+        paragraph.firstLineIndent !== base.firstLineIndent) writeList(pPr, paragraph, ns, true);
+    } else {
+      applyParagraphStyle(pPr, paragraph, ns);
+      // Unmarked prompt paragraphs otherwise inherit bullets from the master body style.
+      if (layoutSlot || paragraph.list !== undefined || paragraph.indent || paragraph.level) writeList(pPr, paragraph, ns, true);
+    }
+    const overrides = (style: TextStyle) => base ? runOverrides(base.style, style) : style;
+    const defaults = overrides(paragraph.defaultStyle ?? paragraph.style);
+    if (Object.keys(defaults).length) applyRunStyle(pPr.appendChild(element(pPr, ns.a, 'a:defRPr')), defaults, ns);
     for (const { text, style } of paragraph.runs) {
       const r = p.appendChild(element(p, ns.a, text === '\n' ? 'a:br' : 'a:r'));
       const rPr = r.appendChild(element(r, ns.a, 'a:rPr'));
-      applyRunStyle(rPr, style, ns);
+      applyRunStyle(rPr, overrides(style), ns);
       if (text !== '\n') r.appendChild(element(r, ns.a, 'a:t')).textContent = text;
     }
-    if (!paragraph.runs.length) applyRunStyle(p.appendChild(element(p, ns.a, 'a:endParaRPr')), paragraph.style, ns);
+    if (!paragraph.runs.length) applyRunStyle(p.appendChild(element(p, ns.a, 'a:endParaRPr')), overrides(paragraph.style), ns);
   }
   if (!body.getElementsByTagNameNS(ns.a, 'p').length) body.append(element(body, ns.a, 'a:p'));
 }
@@ -1328,10 +1371,12 @@ export async function writePptx(document: EditablePresentation, source: PptxSour
       const isLayout = slide.design?.kind === 'layout';
       const rename = isLayout && (slide.duplicate || slide.name !== original?.name);
       const visibility = !!slide.hideMaster !== !!original?.hideMaster;
-      if (!rename && !visibility && slide.backgroundOverride === undefined && slide.objects === original?.objects) continue;
+      const levelsChanged = !isLayout && slide.bodyLevels !== original?.bodyLevels;
+      if (!levelsChanged && !rename && !visibility && slide.backgroundOverride === undefined && slide.objects === original?.objects) continue;
       const part = parts.get(slide)!;
       const root = await readXml(zip, part);
       if (!root || root.localName !== (isLayout ? 'sldLayout' : 'sldMaster')) throw new Error(t('无法保存幻灯片母版。'));
+      if (levelsChanged && slide.bodyLevels && original?.bodyLevels) writeBodyLevels(root, original.bodyLevels, slide.bodyLevels, ns);
       if (rename) child(root, 'cSld')!.setAttribute('name', slide.name);
       if (slide.duplicate) {
         root.setAttribute('preserve', '1');

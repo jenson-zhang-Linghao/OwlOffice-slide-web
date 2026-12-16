@@ -210,7 +210,7 @@ async function readObjects(tree: Element | undefined, ctx: ReadContext, decorati
     const fill = unsupportedGeometry || inheritFill ? undefined
       : await readFill(directFill?.node, styleRef('fillRef'), directFill?.part ?? ctx.part, ctx);
     const stroke = unsupportedGeometry ? undefined : readStroke(properties.map((node) => child(node, 'ln')), styleRef('lnRef'), ctx.theme);
-    const type = attr(ph, 'type') ?? 'obj';
+    const type = attr(ph, 'type') ?? (layoutShape && attr(placeholder(layoutShape), 'type')) ?? 'obj';
     const styleKind = ph ? titleTypes.has(type) ? 'titleStyle' : 'bodyStyle' : 'otherStyle';
     const text = child(object, 'txBody');
     const stylesForText = [child(child(ctx.master, 'txStyles'), styleKind), ctx.defaults];
@@ -231,7 +231,8 @@ async function readObjects(tree: Element | undefined, ctx: ReadContext, decorati
       paths: custom?.paths, textBounds: custom?.textBounds, textTransform: text && shapeTextTransform(child(object, 'txXfrm'), frame),
       editableText: type !== 'pic' && object.localName === 'sp' && Boolean(text) && !text?.getElementsByTagNameNS('*', 'fld').length,
       prompt, text: text && readText(text, inherited, stylesForText, ctx.theme,
-        { fontReference: styleRef('fontRef'), includeEmpty: parentPath !== undefined }) };
+        { fontReference: styleRef('fontRef'), includeEmpty: parentPath !== undefined,
+          resolveLevels: !!ph && (type === 'body' || type === 'obj') && parentPath !== undefined }) };
   }));
   if (parentPath !== undefined) {
     result.forEach((object, index) => {
@@ -343,8 +344,8 @@ function layoutSkeleton(layout: Element) {
   return { template: slide, paths, reservedIndices };
 }
 
-// Expose only shared artwork. Placeholder samples and text styles stay in the master XML.
-async function readMasterArtwork(pack: PptxPackage, part: string) {
+// Resolve the master defaults separately from artwork, layout overrides and sample text.
+async function readMasterArtwork(pack: PptxPackage, part: string, defaults?: Element) {
   const master = await pack.xml(part);
   if (master?.localName !== 'sldMaster') throw new Error(t('无法读取当前幻灯片母版。'));
   const themePart = await pack.related(part, 'theme');
@@ -356,19 +357,22 @@ async function readMasterArtwork(pack: PptxPackage, part: string) {
   const ctx: ReadContext = { pack, master, masterPart: part, part, theme, onUnsupported: () => { omitted++; } };
   const background = await readFill(drawingFillNode(child(bg, 'bgPr')), child(bg, 'bgRef'), part, ctx);
   const objects = await readObjects(child(content, 'spTree'), ctx, true, 0, '');
-  return { fontPalette: themeFontPalette(theme), background, customBackground: !!bg, objects, omitted };
+  const bodyLevels = readText(undefined, [], [child(child(master, 'txStyles'), 'bodyStyle'), defaults], theme,
+    { includeEmpty: true, resolveLevels: true })!.levels;
+  return { fontPalette: themeFontPalette(theme), background, customBackground: !!bg, objects, omitted, bodyLevels };
 }
 
 export async function readMasterSource(source: PptxSource, part: string, pages: EditableSlide[]): Promise<PptxSource> {
   const pack = await PptxPackage.open(source.data);
   const slides: PptxSlideSource[] = [];
+  const defaults = child(await pack.xml(source.mainPart), 'defaultTextStyle');
   const owners = new Set(source.layouts.map(item => item.masterPart));
   if (source.masterPart) owners.add(source.masterPart);
   owners.add(part);
   for (const owner of owners) {
     const layouts = source.layouts.filter(layout => layout.masterPart === owner);
     const { total, overridden } = masterBackgroundScope(pages, source, owner);
-    const master = await readMasterArtwork(pack, owner);
+    const master = await readMasterArtwork(pack, owner, defaults);
     slides.push({ part: owner, relationship: '', original: {
       ...master, name: layouts[0]?.masterName ?? t('幻灯片母版'),
       design: { kind: 'master', owner, uses: total, overrides: overridden },

@@ -417,3 +417,33 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
   .thumbnail[data-design=master]:not(:first-child) { margin: 0 0 0 8px; }
   .thumbnail[data-design] .thumbnail-canvas { max-height: 58px; object-fit: contain; }
 }
+
+#level-pane { flex-basis: 294px; background: #fafbfd; border-color: #d4dbe5; }
+#edit-levels[aria-expanded=true] { background: #e5eef9; border-color: #7da7d9; }
+.level-content { overflow: auto; padding: 12px 14px; font-size: 12px; }
+#level-list { padding: 4px; border: 1px solid #d4dbe5; border-radius: 5px; background: white; }
+#level-list button, .level-heading, .level-buttons { display: flex; align-items: center; gap: 6px; }
+#level-list button { width: 100%; height: 34px; padding: 0 8px; border-radius: 3px; background: transparent; border: 1px solid transparent; }
+#level-list button::after { content: ''; background: var(--sample-color); width: 9px; height: 9px; border-radius: 2px; box-shadow: 0 0 0 1px #40536b33; }
+#level-list span { white-space: pre; color: #222e40; overflow: hidden; text-overflow: ellipsis; }
+#level-list small { font-size: 11px; margin-left: auto; color: #56667c; white-space: nowrap; }
+#level-list button:hover, .level-buttons button:hover { background: #f1f5fa; }
+#level-pane button[aria-pressed=true] { border-color: #88afdc; background: #e6f0ff; color: #174781; }
+.level-heading { margin: 14px 0 10px; font-size: 13px; justify-content: space-between; }
+#level-reset { color: #174781; font-size: 12px; border: none; background: none; padding: 4px 0; }
+.level-fields { display: grid; grid-template-columns: minmax(0, 1fr) 94px; align-items: end; gap: 10px 9px; }
+.level-fields label { display: grid; gap: 4px; min-width: 0; color: #47586e; }
+.level-fields :is(input,select,button) { height: 29px; background: white; border: 1px solid #c4cfdd; padding: 3px 6px; border-radius: 3px; font: inherit; color: #202b3d; min-width: 0; width: 100%; }
+.level-buttons :is(button,label) { width: 36px; font: 15px Georgia, serif; }
+#level-color { cursor: pointer; padding: 1px 3px; }
+.level-marker { grid-column: span 2; }
+.level-content p { color: #56667c; line-height: 1.65; margin: 14px 0 2px; }
+@media (max-width: 900px) {
+  #level-pane { position: absolute; inset: 0 0 0 auto; width: min(294px, 94vw); z-index: 3; box-shadow: -3px 0 10px #25426426; }
+}
+#level-preview { position: absolute; inset: 7% 6%; display: grid; grid-template-rows: repeat(9, minmax(0, 1fr)); container-type: size; border: 1px dashed #8399b3; }
+#level-preview button { position: relative; display: flex; align-items: center; padding: 0; min-height: 0; margin: 0 1.5%; background: none; border: 1px solid transparent; text-align: start; overflow: hidden; line-height: 1.1; font-synthesis: weight style; }
+#level-preview button:hover { background: #4084cd0f; }
+#level-preview button[aria-pressed=true] { background: #4084cd12; border-color: #5c96d2; }
+#level-preview span:first-child { position: absolute; }
+#level-preview span:last-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

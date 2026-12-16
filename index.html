@@ -215,6 +215,13 @@
               </div>
             </div>
           </section>
+          <section class="ribbon-group" id="level-tools" aria-label="正文层级" hidden>
+            <div class="ribbon-group-body">
+              <button type="button" id="edit-levels" class="ribbon-large" aria-controls="level-pane" aria-expanded="false">
+                <span data-icon="bullets"></span><span>正文层级</span>
+              </button>
+            </div>
+          </section>
           <section class="ribbon-group" id="placeholder-tools" aria-label="插入占位符" hidden>
             <div class="ribbon-group-body">
               <button type="button" id="insert-placeholder" class="ribbon-large" popovertarget="placeholder-menu" aria-controls="placeholder-menu" aria-expanded="false">
@@ -730,6 +737,7 @@
             <div class="stage-inner" id="stage-inner">
               <div class="slide-paper" id="paper" hidden>
                 <canvas id="slide" tabindex="0" aria-label="当前幻灯片"></canvas>
+                <div id="level-preview" role="group" aria-label="正文层级预览" hidden></div>
                 <canvas id="text-overlay" class="text-overlay" aria-hidden="true" hidden></canvas>
                 <textarea id="text-input" class="text-input" aria-label="幻灯片对象文字"
                   autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" tabindex="-1" hidden></textarea>
@@ -810,6 +818,37 @@
             <span id="find-status" role="status"></span>
           </div>
           <div id="search-results" aria-label="查找结果"></div>
+        </aside>
+        <aside class="selection-pane" id="level-pane" aria-labelledby="level-title" hidden>
+          <div class="selection-pane-header">
+            <h2 id="level-title">正文层级</h2>
+            <button id="close-levels" class="icon-button" type="button" aria-label="关闭正文层级"><span data-icon="close"></span></button>
+          </div>
+          <div class="level-content">
+            <div id="level-list" role="group" aria-label="选择正文级别"></div>
+            <div class="level-heading">
+              <strong id="level-current"></strong>
+              <button id="level-reset" type="button" title="恢复进入母版视图时的样式">重置本级</button>
+            </div>
+            <div class="level-fields">
+              <label><span>字体</span><select id="level-font"></select></label>
+              <label><span>字号（点）</span><input id="level-size" type="number" min="1" max="4000" step="0.5"></label>
+              <div class="level-buttons">
+                <button type="button" id="level-bold" title="加粗" aria-label="加粗" aria-pressed="false"><b>B</b></button>
+                <button type="button" id="level-italic" title="倾斜" aria-label="倾斜" aria-pressed="false"><i>I</i></button>
+                <label><input id="level-color" type="color" aria-label="字体颜色" title="字体颜色"></label>
+              </div>
+              <label><span>缩进（点）</span><input id="level-indent" type="number" min="0" max="4000" step="0.5"></label>
+              <label class="level-marker"><span>项目符号</span>
+                <select id="level-marker">
+                  <option value="none">无</option><option value="•">•　•　•</option><option value="–">–　–　–</option>
+                  <option value="▪">▪　▪　▪</option><option value="number">1.　2.　3.</option>
+                  <option value="original">原有符号</option>
+                </select>
+              </label>
+            </div>
+            <p>应用后，跟随此母版的正文将更新。单独设置的格式会保留。</p>
+          </div>
         </aside>
         <aside class="selection-pane" id="selection-pane" aria-labelledby="selection-pane-title" hidden>
           <div class="selection-pane-header">

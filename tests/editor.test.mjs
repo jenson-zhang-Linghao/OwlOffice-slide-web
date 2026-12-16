@@ -1666,3 +1666,82 @@ test('custom hints only paint on empty editable placeholders outside text entry'
   assert.equal(paint(filled, {}), 'Actual');
   assert.equal(paint(filled, undefined), 'Actual');
 });
+
+const { changeBodyLevel, runOverrides } = await server.ssrLoadModule('/src/body-levels.ts');
+
+function inheritedBody() {
+  const node = (localName, attrs = {}, ...children) => ({ localName, children, getAttribute: key => attrs[key] ?? null });
+  const run = (text, attrs = {}) => node('r', {}, node('rPr', attrs), { ...node('t'), textContent: text });
+  const master = node('bodyStyle', {},
+    node('lvl1pPr', { marL: '342900', indent: '-342900' }, node('buChar', { char: '•' }), node('defRPr', { sz: '3200' })),
+    node('lvl2pPr', { marL: '609600', indent: '-152400' }, node('buChar', { char: '▪' }), node('defRPr', { sz: '2400', b: '1' })),
+    node('lvl9pPr', {}, node('defRPr', { sz: '1100' })));
+  const tx = node('txBody', {}, node('bodyPr'), node('p', {}, node('pPr', { lvl: '0' }),
+    run('First'), run('fixed', { sz: '1200', i: '1' })), node('p', {}, node('pPr', { lvl: '1' }), run('Next')));
+  const theme = { colors: new Map(), map: new Map(), fonts: [] };
+  return { master, tx, theme, node, body: readText(tx, [], [master], theme, { resolveLevels: true }) };
+}
+
+test('nine native body levels resolve per master with layout and direct overrides first', () => {
+  const { master, theme, tx, node } = inheritedBody();
+  const base = readText(undefined, [], [master], theme, { includeEmpty: true, resolveLevels: true });
+  assert.equal(base.levels.length, 9);
+  assert.equal(base.levels[8].style.size * 0.75, 11);
+  assert.equal(base.levels[1].style.bold, true);
+  const layout = node('sp', {}, node('txBody', {}, node('lstStyle', {},
+    node('lvl2pPr', {}, node('defRPr', { sz: '1800' })))));
+  const body = readText(tx, [layout], [master], theme, { resolveLevels: true });
+  assert.equal(body.paragraphs[1].runs[0].style.size * 0.75, 18);
+  assert.equal(body.paragraphs[1].runs[0].style.bold, true);
+  assert.equal(body.paragraphs[0].runs[1].style.size * 0.75, 12);
+  assert.equal(base.levels[1].style.size * 0.75, 24);
+});
+
+test('indent and outdent inherit the matching body level while keeping run overrides', () => {
+  const { body } = inheritedBody();
+  const object = { ...slot('body', 1), text: body };
+  const demoted = editObjectText(object, { start: 0, end: 0, paragraph: { indentStep: 1 } });
+  const [line, untouched] = demoted.text.paragraphs;
+  assert.equal(line.level, 1);
+  assert.deepEqual([line.indent, line.firstLineIndent, line.bullet.text], [64, -16, '▪']);
+  assert.equal(line.runs[0].style.size, 32);
+  assert.equal(line.runs[0].style.bold, true);
+  assert.equal(line.runs[1].style.size, 16);
+  assert.equal(line.runs[1].style.italic, true);
+  assert.deepEqual(untouched, body.paragraphs[1]);
+  const restored = editObjectText(demoted, { start: 0, end: 0, paragraph: { indentStep: -1 } });
+  assert.equal(restored.text.paragraphs[0].bullet.text, '•');
+  assert.equal(restored.text.paragraphs[0].runs[0].style.size, 32 / 0.75);
+  assert.equal(objectText(restored), 'Firstfixed\nNext');
+  assert.equal(object.text.paragraphs[0].level, 0);
+});
+
+test('changing one body level respects master ownership, undo and redo', () => {
+  const levels = inheritedBody().body.levels;
+  const a = designNode('a', 'a'), b = designNode('b', 'b'), layout = designNode('a', 'layout');
+  a.source.original.bodyLevels = b.source.original.bodyLevels = levels;
+  const session = new EditSession(slide, { slides: [a.source, layout.source, b.source] });
+  const [first, child, other] = session.document.slides;
+  const changed = { ...levels[1], style: { ...levels[1].style, size: 50 } };
+  assert.equal(changeBodyLevel(child, 1, changed), child);
+  assert.equal(changeBodyLevel(first, 9, changed), first);
+  session.replaceSlide(0, changeBodyLevel(first, 1, changed));
+  assert.equal(session.document.slides[0].bodyLevels[1], changed);
+  assert.equal(session.document.slides[0].bodyLevels[0], levels[0]);
+  assert.equal(session.document.slides[2], other);
+  assert.equal(other.bodyLevels[1].style.size, 32);
+  session.undo(0);
+  assert.equal(session.document.slides[0].bodyLevels, levels);
+  session.redo(0);
+  assert.equal(session.document.slides[0].bodyLevels[1], changed);
+});
+
+test('new body text stores local differences without freezing theme colors or typefaces', () => {
+  const base = inheritedBody().body.levels[0].style;
+  assert.deepEqual(runOverrides(base, { ...base }), {});
+  assert.deepEqual(runOverrides(base, { ...base, size: 28, bold: true }), { size: 28, bold: true });
+  const font = runOverrides(base, { ...base, font: 'Arial', fontRef: undefined });
+  assert.equal(font.font, 'Arial');
+  assert.equal(font.fontRef, undefined);
+  assert.equal(Object.hasOwn(font, 'color'), false);
+});

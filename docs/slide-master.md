@@ -24,6 +24,13 @@
 - **创建和管理**。在「设计」或左侧右键菜单中选择新建、复制、重命名或删除版式。新建得到空白的自定义版式。可以直接添加占位符，也可以复制已有版式再调整。选中缩略图后可按 Ctrl/⌘+D 复制、F2 重命名、Delete 删除。使用中的版式及每套母版最后一个版式受保护。
 - **使用新建的版式**。点击「应用并返回」后，在普通视图通过「开始 → 版式」将新建的版式用于现有页面，或在新建幻灯片菜单中选择它。完成后保存 PPTX。
 
+### 编辑母版正文层级
+
+1. 在左侧选择母版根节点，打开「设计 → 正文层级」。点击画布预览或右侧列表中的任意一级，可在 1 至 9 级之间切换。预览文字只在这个面板打开时显示，不会写入页面。
+2. 按级别设置字体、字号、字色、粗体、斜体、缩进和项目符号。字号和缩进均以磅为单位。点击「重置本级」可恢复本次进入母版视图时的设置，也可以撤销或重做。
+3. 点击「应用并返回」。在普通页的正文占位符中，通过「开始」的增加或减少列表级别切换样式。对有列表符号的段落也可以使用 Tab 或 Shift+Tab。
+4. 保存 PPTX 后，样式存放在当前母版的 [正文样式定义](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.presentation.bodystyle?view=openxml-3.0.1) 中。其他母版保持原样。若某段文字没有跟随母版变化，请检查版式、段落或文字自身是否设置了更具体的格式。
+
 同一次母版编辑可跨多个母版和子版式。放弃更改会丢弃整次草稿，应用后可在普通视图一次撤销。
 
 ## 功能差异
@@ -34,13 +41,13 @@
 | [背景图片](https://support.microsoft.com/zh-cn/powerpoint/training/add-a-background-picture-to-your-slides) | 可从文件、剪贴板、图库等来源插入，支持图片或纹理填充及透明度 | 可上传 PNG、JPEG，调整显示方式和透明度，保存为 PPTX 原生背景。尚无剪贴板背景、在线图库、纹理平铺编辑 |
 | 公共图形 | 可在母版和子版式分别布置标志等，并控制显示 | 母版与子版式可分别编辑公共对象。子版式和普通页可隐藏母版图形 |
 | [版式管理](https://support.microsoft.com/zh-cn/powerpoint/edit-and-re-apply-a-slide-layout) | 可以修改、命名版式，将修改后的版式重新应用到幻灯片 | 支持新建、复制、重命名和删除未使用版式，也可切换或重置页面。尚无批量重新应用命令 |
-| [占位符](https://support.microsoft.com/zh-cn/powerpoint/add-edit-or-remove-a-placeholder-on-a-slide-layout) | 可在版式上增删占位符、调整大小和位置、设置提示文字 | 可增删、移动、缩放标题、副标题、正文和图片占位符，并同步到关联页。支持编辑和重置提示文字，尚不能统一管理多级正文样式 |
+| [占位符](https://support.microsoft.com/zh-cn/powerpoint/add-edit-or-remove-a-placeholder-on-a-slide-layout) | 可在版式上增删占位符、调整大小和位置、设置提示文字 | 可增删、移动、缩放标题、副标题、正文和图片占位符，并同步到关联页。支持编辑和重置提示文字，可按母版设置九级正文样式 |
 | [主题](https://support.microsoft.com/zh-cn/powerpoint/create-your-own-theme-in-powerpoint)与[多母版](https://support.microsoft.com/zh-cn/powerpoint/use-multiple-slide-masters-in-one-presentation) | 可为同一文件插入多个母版，定制主题色、字体和效果 | 支持整篇预设配色和字体，缺少单母版主题编辑和新增、复制、删除母版 |
 | [日期、页脚与页码](https://support.microsoft.com/zh-cn/powerpoint/troubleshoot-footers-in-powerpoint) | 可在母版和版式中管理页脚元素的位置与显示 | 缺少日期、页码、页脚的统一设置与标题页例外选项 |
 | [模板复用](https://support.microsoft.com/zh-cn/powerpoint/create-and-save-a-powerpoint-template) | 支持保存为 PowerPoint 模板 | 当前保存为 PPTX，旧版 PPT 只读，尚无 POTX 导出 |
 
 ## 建议开发顺序
 
-1. **占位符样式**。补充多级正文样式和更多内容类型。
-2. **主题和页脚**。支持按母版设置主题色、标题字体、正文层级、日期和页码。通过含两套母版的文稿验证互不影响。
+1. **主题字体**。管理母版标题和正文的中西文字体，并预览主题变化。
+2. **主题和页脚**。支持按母版设置主题色、日期和页码。通过含两套母版的文稿验证互不影响。
 3. **模板管理**。补充跨文稿复用母版、主题导入导出与 POTX 保存。

@@ -62,6 +62,8 @@ export interface Paragraph {
 }
 
 export interface TextBody {
+  /** Resolved list-level defaults, separate from paragraph and run overrides. */
+  levels?: Paragraph[];
   direction?: 'horz' | 'eaVert' | 'vert' | 'vert270';
   paragraphs: Paragraph[];
   padding: [top: number, right: number, bottom: number, left: number];
@@ -276,6 +278,8 @@ export interface SlideComment {
 }
 
 export interface Slide {
+  /** Native p:txStyles/p:bodyStyle, exposed only on the owning master. */
+  bodyLevels?: Paragraph[];
   /** Present only in the slide master editing session. */
   design?: {
     kind: 'master' | 'layout';

@@ -60,9 +60,10 @@ interface TextOptions {
   direction?: string;
   clip?: boolean;
   includeEmpty?: boolean;
+  resolveLevels?: boolean;
 }
 
-export function readText(body: Element, inherited: Element[], styles: (Element | undefined)[], theme: Theme,
+export function readText(body: Element | undefined, inherited: Element[], styles: (Element | undefined)[], theme: Theme,
   options: TextOptions = {}): TextBody | undefined {
   const { fontReference } = options;
   const sources = [body, ...inherited.flatMap((shape) => child(shape, 'txBody') ?? [])];
@@ -89,9 +90,9 @@ export function readText(body: Element, inherited: Element[], styles: (Element |
   const scaleStyle = (style: TextStyle) => ({ ...style, size: style.size * scale,
     spacing: style.spacing === undefined ? undefined : style.spacing * scale,
     kerning: style.kerning === undefined ? undefined : style.kerning * scale });
-  const readParagraph = (paragraph: Element): Paragraph => {
+  const readParagraph = (paragraph: Element | undefined, level?: number): Paragraph => {
     const pPr = child(paragraph, 'pPr');
-    const depth = Math.max(0, Math.min(8, number(pPr, 'lvl')));
+    const depth = level ?? Math.max(0, Math.min(8, number(pPr, 'lvl')));
     const levelName = `lvl${depth + 1}pPr`;
     const listLevels = (style: Element | undefined) => [child(style, levelName), child(style, 'defPPr')];
     const own = listLevels(child(body, 'lstStyle'));
@@ -117,7 +118,7 @@ export function readText(body: Element, inherited: Element[], styles: (Element |
     };
     const lineSpacing = space('lnSpc');
     if (lineSpacing?.relative) lineSpacing.value = Math.max(0, lineSpacing.value - lineReduction);
-    const runs = Array.from(paragraph.children).flatMap((run) => {
+    const runs = Array.from(paragraph?.children ?? []).flatMap((run) => {
       const text = run.localName === 'br' ? '\n' : child(run, 't')?.textContent;
       return text ? [{ text, style: scaleStyle(readStyle(child(run, 'rPr'), base, theme)) }] : [];
     });
@@ -150,10 +151,11 @@ export function readText(body: Element, inherited: Element[], styles: (Element |
       align: alignment === 'ctr' ? 'center' : alignment === 'r' ? 'right' : alignment === 'dist' ? 'distributed'
         : alignment === 'just' || alignment === 'justLow' ? 'justify' : 'left' };
   };
-  const paragraphs = numberParagraphs(children(body, 'p').map(readParagraph));
+  const levels = options.resolveLevels ? Array.from({ length: 9 }, (_, i) => readParagraph(undefined, i)) : undefined;
+  const paragraphs = numberParagraphs(body ? children(body, 'p').map(p => readParagraph(p)) : levels ?? []);
   if (!paragraphs.length || (!options.includeEmpty && !paragraphs.some((paragraph) => paragraph.runs.length))) return;
   const direction = options.direction ?? get('vert');
-  return { paragraphs, direction: direction === 'eaVert' || direction === 'vert' || direction === 'vert270' ? direction : 'horz',
+  return { paragraphs, levels, direction: direction === 'eaVert' || direction === 'vert' || direction === 'vert270' ? direction : 'horz',
     fontScale: scale, lineReduction, anchor: options.anchor ?? get('anchor') ?? 't', wrap: get('wrap') !== 'none',
     columns: Math.max(1, Math.min(16, Math.trunc(Number(get('numCol'))) || 1)),
     columnGap: Math.max(0, emu(Number(get('spcCol'))) || 0), rtlColumns: isTrue(get('rtlCol')),
