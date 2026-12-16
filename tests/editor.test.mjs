@@ -1530,7 +1530,7 @@ test('layout slots reserve hidden field and slide indices and allow only one tit
   assert.equal(createLayoutPlaceholder(designNode('m', 'm'), 'body', size), undefined);
   for (const role of ['title', 'subTitle', 'body', 'pic', 'body']) {
     const object = createLayoutPlaceholder(layout, role, size);
-    assert.equal(object.editableText, false);
+    assert.equal(object.editableText, true);
     const { x, y, width, height } = object.frame;
     assert.ok(x >= 0 && y >= 0 && x + width <= size.width && y + height <= size.height);
     layout.objects.push(object);
@@ -1612,4 +1612,57 @@ test('picture slot resize recomputes automatic center crop and retains manual cr
   const [auto, edited] = syncLayoutPlaceholders([page([0.25, 0, 0.25, 0]), page(manual)], [draft]);
   assert.deepEqual(auto.objects[0].fill.crop, [0.375, 0, 0.375, 0]);
   assert.deepEqual(edited.objects[0].fill.crop, manual);
+});
+
+test('layout prompts are isolated from slide text, search and clipboard copies', () => {
+  const draft = designNode('m', 'layout');
+  const slot = createLayoutPlaceholder(draft, 'body', slide);
+  const custom = editObjectText(slot, { start: 0, end: 0, text: 'Product name\nOne sentence' });
+  draft.objects = [custom];
+  const pasted = pasteLayoutPlaceholder(draft, custom, slide);
+  assert.equal(objectText(pasted), objectText(custom));
+  assert.notEqual(pasted.placeholder.index, custom.placeholder.index);
+  const [page] = syncLayoutPlaceholders([{ layoutPart: 'layout', objects: [] }], [draft]);
+  const [empty] = page.objects;
+  assert.equal(empty.prompt, custom.text);
+  assert.equal(objectText(empty), '');
+  assert.equal(empty.textEdits, undefined);
+  assert.deepEqual(findText({ slides: [page] }, 'Product name', false, true), []);
+  const filled = editObjectText(empty, { start: 0, end: 0, text: 'Actual content' });
+  assert.equal(objectText(filled), 'Actual content');
+  assert.equal(objectText(custom), 'Product name\nOne sentence');
+});
+
+test('switching and resetting layouts changes prompts without touching slide content', () => {
+  const initial = { ...slot('title', 0), prompt: textShape('Old prompt').text };
+  const next = { ...slot('title', 0), prompt: textShape('New prompt').text };
+  const original = slideFromLayout(layout('first', [initial]));
+  const filled = editObjectText(original.objects[0], { start: 0, end: 0, text: 'Title' });
+  const updated = applyLayout({ ...original, objects: [filled] }, layout('second', [next]));
+  assert.equal(updated.objects[0].prompt, next.prompt);
+  assert.equal(objectText(updated.objects[0]), 'Title');
+  const reset = applyLayout(updated, layout('second', [slot('title', 0)]));
+  assert.equal(reset.objects[0].prompt, undefined);
+  assert.equal(objectText(reset.objects[0]), 'Title');
+  const detached = applyLayout(updated, layout('blank', []));
+  assert.equal(detached.objects[0].prompt, undefined);
+  assert.equal(objectText(detached.objects[0]), 'Title');
+});
+
+test('custom hints only paint on empty editable placeholders outside text entry', () => {
+  const empty = { ...box(), placeholder: { role: 'body', index: 1 }, prompt: textShape('Hint').text };
+  const paint = (object, mode) => {
+    const labels = [];
+    const ctx = { ...metrics, save() {}, restore() {}, translate() {}, scale() {}, rotate() {}, setTransform() {},
+      getTransform: () => ({ a: 1 }), fillRect() {}, beginPath() {}, rect() {}, setLineDash() {}, strokeRect() {},
+      clip() {}, fillText: label => labels.push(label) };
+    paintSlide({ getContext: () => ctx }, slide, { ...slide, objects: [object] }, 800, 480, mode, 1);
+    return labels.join('');
+  };
+  assert.equal(paint(empty, {}), 'Hint');
+  assert.equal(paint({ ...empty, editableText: false, placeholder: { role: 'pic', index: 1 } }, {}), 'Hint');
+  for (const mode of [undefined, 'gallery', { readOnly: true }, { editing: 0 }]) assert.equal(paint(empty, mode), '');
+  const filled = editObjectText(empty, { start: 0, end: 0, text: 'Actual' });
+  assert.equal(paint(filled, {}), 'Actual');
+  assert.equal(paint(filled, undefined), 'Actual');
 });

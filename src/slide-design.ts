@@ -116,6 +116,7 @@ export function applyLayout(slide: EditableSlide, layout: SlideLayout): Editable
     const target = targets.get(object);
     if (target) {
       const updated = { ...fitSlot(object, target.frame), placeholder: target.placeholder };
+      if (updated.kind === 'shape' && target.kind === 'shape') updated.prompt = target.prompt;
       if (updated.kind === 'shape' && updated.text && target.kind === 'shape' && target.text &&
         updated.text.direction !== target.text.direction) {
         updated.text = { ...updated.text, direction: target.text.direction };
@@ -125,7 +126,7 @@ export function applyLayout(slide: EditableSlide, layout: SlideLayout): Editable
       objects.push({ ...object, placeholder: undefined });
     } else if (object.kind === 'shape' && eligible(object)) {
       // A layout with fewer slots must never discard user text.
-      if (objectText(object) || object.fill || object.stroke) objects.push({ ...object, placeholder: undefined });
+      if (objectText(object) || object.fill || object.stroke) objects.push({ ...object, placeholder: undefined, prompt: undefined });
     } else objects.push(object);
   }
   // Keep freeform artwork above newly created empty slots.
@@ -166,7 +167,7 @@ export function createLayoutPlaceholder(slide: EditableSlide, role: LayoutRole,
     body: [0.06, 0.34, 0.42, 0.56], pic: [0.52, 0.34, 0.42, 0.56],
   }[role];
   const dx = (count % 5) * 0.012;
-  return { kind: 'shape', geometry: 'rect', editableText: false, placeholder, name: placeholderName(placeholder),
+  return { kind: 'shape', geometry: 'rect', editableText: true, placeholder, name: placeholderName(placeholder),
     frame: { x: size.width * (left + dx), y: size.height * (top + dx),
       width: size.width * width, height: size.height * height, rotation: 0, flipX: false, flipY: false } };
 }
@@ -179,7 +180,8 @@ export function pasteLayoutPlaceholder(slide: EditableSlide, object: SlideObject
     !slide.objects.some(o => o.placeholder?.index === ph.index)) return object;
   const role = title(ph) ? 'title' : ph.role === 'pic' || ph.role === 'subTitle' ? ph.role : 'body';
   const copy = createLayoutPlaceholder(slide, role, size);
-  if (copy?.placeholder) return { ...copy, frame: object.frame, placeholder: { ...ph, index: copy.placeholder.index } };
+  if (copy?.placeholder && object.kind === 'shape') return { ...copy, frame: object.frame, text: object.text,
+    placeholder: { ...ph, index: copy.placeholder.index } };
 }
 
 function sameFrame(a: Frame, b: Frame) {
@@ -221,7 +223,9 @@ export function syncLayoutPlaceholders(pages: EditableSlide[], drafts: EditableS
     const added: SlideObject[] = [];
     for (const [id, slot] of after) {
       if (before.has(id) || occupied.has(id) || slot.kind !== 'shape') continue;
-      added.push({ ...slot, origin: undefined, linkKey: undefined, editableText: slot.placeholder!.role !== 'pic' });
+      // The layout owns the prompt. The slide gets an empty, independently editable shape.
+      added.push({ ...slot, origin: undefined, linkKey: undefined, text: undefined, textEdits: undefined,
+        prompt: objectText(slot).trim() ? slot.text : undefined, editableText: slot.placeholder!.role !== 'pic' });
     }
     const objects: SlideObject[] = [];
     for (const object of page.objects) {

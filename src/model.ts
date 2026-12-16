@@ -138,6 +138,8 @@ export interface ShapePath {
 
 export interface Attachment { target: string; site: number }
 export interface Shape {
+  /** Inherited layout instructions. Never part of the slide's text content. */
+  prompt?: TextBody;
   connector?: { start?: Attachment; end?: Attachment };
   kind: 'shape';
   frame: Frame;

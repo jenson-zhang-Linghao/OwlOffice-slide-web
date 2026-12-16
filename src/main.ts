@@ -574,10 +574,14 @@ function syncEditorControls() {
   const count = slide ? selector.indices.size : 0;
   const anyShape = Boolean(slide && [...selector.indices].some((index) => slide.objects[index]?.kind === 'shape'));
   const canPresent = !!deck && !masterMode && !loading;
+  const promptSlot = enabled && slide?.design?.kind === 'layout' && selected?.kind === 'shape' && selected.placeholder
+    ? selected : undefined;
   const commandState: Record<string, boolean> = {
     save: enabled && !masterMode && saving !== editor,
     download: enabled && !masterMode && saving !== editor,
     'apply-master': enabled && !!masterMode,
+    'edit-prompt': !!promptSlot,
+    'reset-prompt': !!promptSlot && !!objectText(promptSlot),
     'cancel-master': enabled && !!masterMode,
     'browse-mode': !!deck && !masterMode && !loading,
     'browse-find': !!deck && !loading,
@@ -1142,6 +1146,19 @@ function runLayoutAction(action: LayoutAction, name?: string) {
   thumbButtons[page]?.focus({ preventScroll: true });
 }
 
+byId('edit-prompt').onclick = () => {
+  if (masterMode && selector.single !== undefined) beginText(selector.single);
+};
+byId('reset-prompt').onclick = () => {
+  inlineText.finish();
+  const slide = editableSlide(), index = selector.single;
+  if (slide?.design?.kind !== 'layout' || index === undefined) return;
+  const slot = slide.objects[index];
+  if (slot?.kind !== 'shape' || !slot.placeholder) return;
+  commitText(index, editObjectText(slot, { start: 0, end: objectText(slot).length, text: '' }), false);
+  canvas.focus({ preventScroll: true });
+};
+
 bindRibbonPopover(byId('insert-placeholder'), placeholderMenu);
 for (const button of placeholderButtons) {
   button.onclick = () => {
@@ -1327,7 +1344,11 @@ function changeHistory(redo: boolean) {
     tableTools.retainsSelection(editor.document.slides[index]?.objects[selector.single]);
   const keepChart = selector.single !== undefined && index === page &&
     chartTools.retainsSelection(editor.document.slides[index]?.objects[selector.single]);
-  refreshDocument(index, keepEditing || keepTable || keepChart);
+  const slot = masterMode && selector.single !== undefined && index === page
+    ? deck?.slides[page].objects[selector.single]?.placeholder : undefined;
+  const keepSlot = !!slot && selector.single !== undefined &&
+    editor.document.slides[index]?.objects[selector.single]?.placeholder === slot;
+  refreshDocument(index, keepEditing || keepTable || keepChart || keepSlot);
   if (railFocused) thumbButtons[index]?.focus({ preventScroll: true });
   if (textIndex !== undefined && !keepEditing) canvas.focus({ preventScroll: true });
 }
@@ -1359,8 +1380,7 @@ function beginText(index: number, point?: Point) {
       if (object.cells[position]?.editableText) inlineText.beginCell(index, object, position, point);
       return;
     }
-    if (slide.design && object?.placeholder) return;
-    if (object?.kind === 'shape' && object.placeholder?.role === 'pic') {
+    if (!slide.design && object?.kind === 'shape' && object.placeholder?.role === 'pic') {
       pictureFile.click();
       return;
     }

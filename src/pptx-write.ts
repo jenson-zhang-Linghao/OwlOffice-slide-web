@@ -349,7 +349,14 @@ function makeConnector(tree: Element, line: Connector, id: number, ns: Namespace
   return node;
 }
 
-function makeShape(tree: Element, shape: Shape & SlideObject, id: number, ns: Namespaces) {
+function markLayoutPrompt(node: Element, shape: Shape) {
+  const ph = child(child(child(node, 'nvSpPr'), 'nvPr'), 'ph');
+  if (!ph) return;
+  if (objectText(shape).trim()) ph.setAttribute('hasCustomPrompt', '1');
+  else ph.removeAttribute('hasCustomPrompt');
+}
+
+function makeShape(tree: Element, shape: Shape & SlideObject, id: number, ns: Namespaces, layout: boolean) {
   const raw = parseXml(`<p:sp ${declarations(ns)}><p:nvSpPr><p:cNvPr id="${id}"/>
     <p:cNvSpPr${shape.textBox ? ' txBox="1"' : ''}/><p:nvPr/></p:nvSpPr><p:spPr><a:prstGeom><a:avLst/></a:prstGeom>
     </p:spPr><p:txBody><a:bodyPr wrap="square"><a:noAutofit/></a:bodyPr><a:lstStyle/></p:txBody></p:sp>`);
@@ -360,17 +367,20 @@ function makeShape(tree: Element, shape: Shape & SlideObject, id: number, ns: Na
   writeShapePaint(node, shape, ns, true, true);
   setFrame(node, shape.frame, ns);
   const body = child(node, 'txBody')!;
-  writeNewText(body, shape.text, ns);
+  const slot = layout && !!shape.placeholder;
+  if (slot) markLayoutPrompt(node, shape);
+  writeNewText(body, shape.text, ns, slot);
   return node;
 }
 
-function writeNewText(body: Element, textBody: TextBody | undefined, ns: Namespaces) {
+function writeNewText(body: Element, textBody: TextBody | undefined, ns: Namespaces, layoutSlot = false) {
   if (textBody) writeBodyLayout(body, textBody, ns);
   for (const paragraph of textBody?.paragraphs ?? []) {
     const p = body.appendChild(element(body, ns.a, 'a:p'));
     const pPr = p.appendChild(element(p, ns.a, 'a:pPr'));
     applyParagraphStyle(pPr, paragraph, ns);
-    if (paragraph.list !== undefined || paragraph.indent || paragraph.level) writeList(pPr, paragraph, ns, true);
+    // Unmarked prompt paragraphs otherwise inherit bullets from the master body style.
+    if (layoutSlot || paragraph.list !== undefined || paragraph.indent || paragraph.level) writeList(pPr, paragraph, ns, true);
     // New text boxes have their own defaults. A later clear-format must restore them after reopening.
     applyRunStyle(pPr.appendChild(element(pPr, ns.a, 'a:defRPr')), paragraph.defaultStyle ?? paragraph.style, ns);
     for (const { text, style } of paragraph.runs) {
@@ -772,7 +782,7 @@ function applySlide(root: Element, slide: EditableSlide, ns: Namespaces, drawing
     if (!updated.origin) {
       const id = nextId(used, 1, 0xffffffff);
       if (isConnector(updated)) return makeConnector(tree!, updated, id, ns);
-      if (updated.kind === 'shape') return makeShape(tree!, updated, id, ns);
+      if (updated.kind === 'shape') return makeShape(tree!, updated, id, ns, slide.design?.kind === 'layout');
       if (updated.kind === 'chart') return makeChart(tree!, updated, id, ns, drawing);
       if (updated.kind === 'table') return makeTable(tree!, updated, id, ns);
       if (updated.kind === 'picture') return makePicture(tree!, updated, id, ns, drawing);
@@ -809,11 +819,26 @@ function applySlide(root: Element, slide: EditableSlide, ns: Namespaces, drawing
       if (original.fill !== updated.fill) updatePicture(node, updated, ns, drawing);
       if (original.geometry !== updated.geometry) writePictureMask(node, updated, ns);
     }
-    const body = child(node, 'txBody');
     if (original.kind === 'shape' && updated.kind === 'shape') {
+      let body = child(node, 'txBody');
+      const layoutSlot = slide.design?.kind === 'layout' && updated.placeholder;
+      // Resetting a newly typed prompt before applying must leave native sample text intact.
+      const editPrompt = layoutSlot && (original.prompt || objectText(updated).trim());
+      if (editPrompt && updated.text && original.text !== updated.text) {
+        markLayoutPrompt(node, updated);
+        if (!body) {
+          body = node.insertBefore(element(node, ns.p, 'p:txBody'), child(node, 'extLst') ?? null);
+          body.append(element(body, ns.a, 'a:bodyPr'), element(body, ns.a, 'a:lstStyle'), element(body, ns.a, 'a:p'));
+        } else if (!original.prompt) {
+          // PowerPoint's sample paragraphs were not in the editor. Start the edit log at empty text.
+          setText(body, '', ns, undefined);
+        }
+      }
       if (body && updated.text && original.text !== updated.text) {
         writeBodyLayout(body, updated.text, ns, original.text);
-        if (original.text?.paragraphs !== updated.text.paragraphs) setText(body, objectText(updated), ns, updated.text, updated.textEdits);
+        if (original.text?.paragraphs !== updated.text.paragraphs && (!layoutSlot || editPrompt)) {
+          setText(body, objectText(updated), ns, updated.text, updated.textEdits);
+        }
       }
       const fill = original.fill !== updated.fill;
       const outline = original.stroke !== updated.stroke;

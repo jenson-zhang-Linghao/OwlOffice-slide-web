@@ -230,9 +230,10 @@ function paintContent(ctx: CanvasRenderingContext2D, object: SlideObject, match:
   }
 }
 
-function paintPrompt(ctx: CanvasRenderingContext2D, object: SlideObject, gallery: boolean, guide = false) {
-  if (object.kind !== 'shape' || !object.placeholder || (!guide && !object.editableText && object.placeholder.role !== 'pic') ||
-    object.text?.paragraphs.some(p => p.runs.length)) return;
+function paintPrompt(ctx: CanvasRenderingContext2D, object: SlideObject, gallery: boolean, guide = false, editing = false) {
+  if (object.kind !== 'shape' || !object.placeholder || (!guide && !object.editableText && object.placeholder.role !== 'pic')) return;
+  const filled = object.text?.paragraphs.some(p => p.runs.some(run => run.text.length));
+  if (!guide && filled) return;
   const { width, height } = object.frame;
   if (width <= 0 || height <= 0) return;
   const label = placeholderName(object.placeholder);
@@ -246,7 +247,13 @@ function paintPrompt(ctx: CanvasRenderingContext2D, object: SlideObject, gallery
   if (gallery) {
     ctx.fillStyle = '#7697bc30';
     ctx.fillRect(0, 0, width, height);
-  } else {
+  } else if (!guide && object.prompt) {
+    ctx.beginPath();
+    ctx.rect(0, 0, width, height);
+    ctx.clip();
+    ctx.globalAlpha = 0.6;
+    paintText(ctx, object.prompt, object.frame);
+  } else if (!filled && !editing) {
     ctx.fillStyle = object.text?.paragraphs[0]?.style.color ?? '#68778b';
     ctx.globalAlpha = 0.55;
     ctx.textAlign = 'center';
@@ -300,7 +307,8 @@ export function paintSlide(canvas: HTMLCanvasElement, doc: Presentation, slide: 
       ctx.restore();
     }
     paintObject(ctx, object, prompts && prompts !== 'gallery' && prompts.match?.index === index ? prompts.match : undefined);
-    if (slide.design?.kind === 'layout' && object.placeholder) paintPrompt(ctx, object, !prompts, true);
-    else if (prompts && (prompts === 'gallery' || (!prompts.readOnly && index !== prompts.editing))) paintPrompt(ctx, object, prompts === 'gallery');
+    if (slide.design?.kind === 'layout' && object.placeholder) {
+      paintPrompt(ctx, object, !prompts, true, !!prompts && prompts !== 'gallery' && prompts.editing === index);
+    } else if (prompts && (prompts === 'gallery' || (!prompts.readOnly && index !== prompts.editing))) paintPrompt(ctx, object, prompts === 'gallery');
   }
 }

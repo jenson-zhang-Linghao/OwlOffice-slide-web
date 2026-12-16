@@ -213,6 +213,11 @@ async function readObjects(tree: Element | undefined, ctx: ReadContext, decorati
     const type = attr(ph, 'type') ?? 'obj';
     const styleKind = ph ? titleTypes.has(type) ? 'titleStyle' : 'bodyStyle' : 'otherStyle';
     const text = child(object, 'txBody');
+    const stylesForText = [child(child(ctx.master, 'txStyles'), styleKind), ctx.defaults];
+    const promptBody = layoutShape && isTrue(attr(placeholder(layoutShape), 'hasCustomPrompt'))
+      ? child(layoutShape, 'txBody') : undefined;
+    const prompt = promptBody && readText(promptBody, masterShape ? [masterShape] : [], stylesForText, ctx.theme,
+      { fontReference: styleRef('fontRef') });
     const links = child(child(object, 'nvCxnSpPr'), 'cNvCxnSpPr');
     const attachment = (name: string) => {
       const link = child(links, name);
@@ -225,7 +230,7 @@ async function readObjects(tree: Element | undefined, ctx: ReadContext, decorati
       customGeometry: custom?.paths.length && parentPath !== undefined ? preset : undefined,
       paths: custom?.paths, textBounds: custom?.textBounds, textTransform: text && shapeTextTransform(child(object, 'txXfrm'), frame),
       editableText: type !== 'pic' && object.localName === 'sp' && Boolean(text) && !text?.getElementsByTagNameNS('*', 'fld').length,
-      text: text && readText(text, inherited, [child(child(ctx.master, 'txStyles'), styleKind), ctx.defaults], ctx.theme,
+      prompt, text: text && readText(text, inherited, stylesForText, ctx.theme,
         { fontReference: styleRef('fontRef'), includeEmpty: parentPath !== undefined }) };
   }));
   if (parentPath !== undefined) {
@@ -370,7 +375,10 @@ export async function readMasterSource(source: PptxSource, part: string, pages: 
     } });
     for (const layout of layouts) {
       const linked = pages.filter(page => (page.layoutPart ?? (!page.source ? source.blankLayout : undefined)) === layout.part);
-      const slots = layout.objects.map(slot => ({ ...slot, editableText: false, name: placeholderName(slot.placeholder!) }));
+      // Only the layout editor exposes the prompt as inline-editable text.
+      const slots = layout.objects.map(slot => slot.kind === 'shape'
+        ? { ...slot, editableText: true, text: slot.prompt ?? slot.text, name: placeholderName(slot.placeholder!) }
+        : slot);
       const objects = [...layout.layoutObjects ?? [], ...slots].sort((a, b) => Number(a.origin?.path) - Number(b.origin?.path));
       const occupied = linked.flatMap(page => page.objects.flatMap(o => o.placeholder ? [o.placeholder.index] : []));
       slides.push({ part: layout.part, relationship: '', original: {
