@@ -209,11 +209,22 @@
           <section class="ribbon-group" role="group" aria-label="背景">
             <div class="ribbon-group-body">
               <div id="background-colors" role="group" aria-label="背景主题色"></div>
+              <button id="picture-bg" type="button" class="ribbon-large" title="从本机选择 PNG 或 JPEG 作为背景"><span data-icon="picture"></span>图片背景</button>
+              <input type="file" id="background-file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" hidden />
+              <div id="picture-bg-options" hidden>
+                <select id="background-fit" aria-label="背景图片显示方式">
+                  <option value="cover">居中裁剪填满</option>
+                  <option value="contain">完整显示</option>
+                  <option value="stretch">拉伸铺满</option>
+                  <option value="custom" disabled hidden>自定义位置</option>
+                </select>
+                <label>透明度<input id="background-transparency" type="range" min="0" max="100" value="0" /><output for="background-transparency" id="background-percent">0%</output></label>
+              </div>
               <button id="gradient-bg" type="button" class="ribbon-large" popovertarget="gradient-editor" aria-controls="gradient-editor" aria-expanded="false"><span id="gradient-chip"></span>渐变背景</button>
               <label class="background-custom"><input type="color" id="background-color" aria-label="自定义背景色" />自定义背景</label>
               <div class="ribbon-group-body ribbon-stack">
                 <button id="restore-background" type="button"><span data-icon="undo"></span><span id="reset-background-label">恢复版式背景</span></button>
-                <button id="apply-background" type="button" title="将当前纯色或线性渐变背景应用到所有幻灯片"><span data-icon="stack"></span>应用到全部</button>
+                <button id="apply-background" type="button" title="将当前纯色、渐变或图片背景应用到所有幻灯片"><span data-icon="stack"></span>应用到全部</button>
               </div>
               <div class="ribbon-options"><label><input id="hide-master" type="checkbox" />隐藏母版图形</label></div>
             </div>

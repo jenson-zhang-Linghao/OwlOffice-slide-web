@@ -23,7 +23,7 @@ import { drawIcons } from './icons';
 import { inputBytes, presentationFormat, presentationName } from './slide-input';
 import type { Frame, Point, Presentation, Shape, SlideObject } from './model';
 import { DesignTools } from './design-tools';
-import { applyLayout, centeredCrop, masterBackgroundScope, slideFromLayout, withBackground } from './slide-design';
+import { applyLayout, backgroundPlacement, centeredCrop, masterBackgroundScope, slideFromLayout, withBackground } from './slide-design';
 import type { ThemePreset } from './themes';
 import { readMasterSource, readPptxDocument, type SlideLayout } from './pptx';
 import { paintSlide } from './render';
@@ -31,7 +31,7 @@ import { copySlideObject, createTextBox, editableObject, editObjectText, EditSes
 import { HomeDrawingTools, bindRibbonPopover, compactShape, shapeNames, verticalArrow, type ShapePaint, type ShapePreset } from './home-drawing';
 import { TextPainter } from './text-painter';
 import { HomeTextTools, type TextFormatting } from './home-text';
-import { decodeImage } from './image';
+import { readPictureFile } from './image';
 import { InlineTextEditor } from './inline-text';
 import { displaceObject, ObjectSelector } from './object-selection';
 import { ObjectContextMenu, type ObjectAction } from './object-menu';
@@ -181,7 +181,7 @@ const search = new SearchPane(index => selectPage(index, true), schedulePaint, (
   }
   return result.count;
 });
-const design = new DesignTools({ layout: chooseLayout, background: changeBackground, theme: preset => void updateDesign(preset) });
+const design = new DesignTools({ repaint: schedulePaint, layout: chooseLayout, background: changeBackground, theme: preset => void updateDesign(preset) });
 let notesSession: EditablePresentation | undefined;
 const review = new ReviewTools({
   prepare: () => {
@@ -252,7 +252,8 @@ function paint() {
   const objects = crop.preview(inlineText.preview(selector.preview(slide.objects)), deck);
   const match = search.match;
   const hit = match?.page === page && !inlineText.active && document.fullscreenElement !== stage ? match : undefined;
-  paintSlide(canvas, deck, objects === slide.objects ? slide : { ...slide, objects }, width, height,
+  const background = design.picturePreview ?? slide.background;
+  paintSlide(canvas, deck, objects === slide.objects && background === slide.background ? slide : { ...slide, objects, background }, width, height,
     canEdit() ? { editing: inlineText.index, cropping: crop.index, match: hit } : hit ? { match: hit, readOnly: true } : undefined);
   inlineText.paint();
   tableTools.draw(selector.single !== undefined ? objects[selector.single] : undefined);
@@ -706,18 +707,12 @@ async function insertPicture(file: File, replace = false) {
   const target = selector.single;
   const slot = target === undefined ? undefined : editableSlide()?.objects[target];
   try {
-    const data = await file.arrayBuffer();
-    const bytes = new Uint8Array(data);
-    const extension = [137, 80, 78, 71, 13, 10, 26, 10].every((byte, index) => bytes[index] === byte) ? 'png'
-      : bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255 ? 'jpeg' : undefined;
-    if (!extension) throw new Error(t('请选择 PNG 或 JPEG 图片。'));
-    const image = await decodeImage(data, `image/${extension}`);
-    if (!image?.naturalWidth || !image.naturalHeight) throw new Error(t('无法读取所选图片。'));
+    const { image, embedded } = await readPictureFile(file);
     const slide = editableSlide();
     if (session !== editor || page !== index || !slide || !deck) return;
     if (replace) {
       if (target === undefined || slot?.kind !== 'picture' || selector.single !== target) return;
-      commitPhoto(target, slot, { ...slot, embedded: { data, extension }, fill: { kind: 'image', image,
+      commitPhoto(target, slot, { ...slot, embedded, fill: { kind: 'image', image,
         inset: [0, 0, 0, 0], crop: centeredCrop(slot.frame, image.naturalWidth, image.naturalHeight) } });
       canvas.focus({ preventScroll: true });
       return;
@@ -726,7 +721,7 @@ async function insertPicture(file: File, replace = false) {
       if (slide.objects[target] !== slot) return;
       const objects = slide.objects.slice();
       objects[target] = { kind: 'picture', linkKey: slot.linkKey, name: file.name, frame: slot.frame, placeholder: slot.placeholder,
-        embedded: { data, extension }, fill: { kind: 'image', image, inset: [0, 0, 0, 0],
+        embedded, fill: { kind: 'image', image, inset: [0, 0, 0, 0],
           crop: centeredCrop(slot.frame, image.naturalWidth, image.naturalHeight) } };
       replaceCurrentSlide({ ...slide, objects }, new Set([target]));
       canvas.focus({ preventScroll: true });
@@ -734,7 +729,7 @@ async function insertPicture(file: File, replace = false) {
     }
     const scale = Math.min(deck.width * 0.62 / image.naturalWidth, deck.height * 0.66 / image.naturalHeight, 1);
     const width = image.naturalWidth * scale, height = image.naturalHeight * scale;
-    insertObject(slide, { kind: 'picture', name: file.name, embedded: { data, extension },
+    insertObject(slide, { kind: 'picture', name: file.name, embedded,
       frame: { x: (deck.width - width) / 2, y: (deck.height - height) / 2, width, height, rotation: 0, flipX: false, flipY: false },
       fill: { kind: 'image', image, crop: [0, 0, 0, 0], inset: [0, 0, 0, 0] },
     });
@@ -1032,6 +1027,37 @@ for (const button of document.querySelectorAll('[data-edit-master]')) {
 }
 byId('apply-master').addEventListener('click', () => void updateDesign('apply'));
 byId('cancel-master').addEventListener('click', () => void updateDesign('cancel'));
+
+const backgroundFile = byId<HTMLInputElement>('background-file');
+byId('picture-bg').onclick = () => backgroundFile.click();
+backgroundFile.onchange = async () => {
+  const file = backgroundFile.files?.[0];
+  backgroundFile.value = '';
+  if (!file || !editableSlide() || !deck) return;
+  inlineText.finish();
+  const target = editableSlide();
+  const version = loadVersion;
+  loading = true;
+  stage.setAttribute('aria-busy', 'true');
+  byId('notice').hidden = true;
+  syncControls();
+  try {
+    const picture = await readPictureFile(file);
+    if (version !== loadVersion) return;
+    loading = false;
+    if (target && target === editableSlide()) {
+      changeBackground({ kind: 'image', ...picture, ...backgroundPlacement(deck, picture.image, 'cover') }, false);
+    }
+  } catch (error) {
+    if (version === loadVersion) showError(error instanceof Error ? error.message : t('无法读取所选图片。'));
+  } finally {
+    if (version === loadVersion) {
+      loading = false;
+      stage.setAttribute('aria-busy', 'false');
+      syncControls();
+    }
+  }
+};
 
 function changeBackground(color: SlideBackground, all: boolean) {
   if (!editor || !canEdit()) return;
@@ -1710,7 +1736,7 @@ document.addEventListener('keydown', (event) => {
     return;
   }
   if (masterMode && event.key === 'Escape' && canEdit() && !inlineText.active &&
-      (!input || input.type === 'checkbox' || input.id === 'background-color') &&
+      (!input || input.type === 'checkbox' || input.id === 'background-color' || input.id === 'background-transparency') &&
       !document.querySelector(':popover-open, dialog[open]')) {
     event.preventDefault();
     if (selector.cancelGesture()) return;

@@ -124,12 +124,22 @@ function imagePattern(ctx: CanvasRenderingContext2D, fill: ImageFill, width: num
 }
 
 export function paintImage(ctx: CanvasRenderingContext2D, fill: ImageFill, width: number, height: number) {
+  const opacity = fill.opacity ?? 1;
+  if (!opacity) return;
+  if (opacity === 1) return drawBitmap(ctx, fill, width, height);
+  ctx.save();
+  ctx.globalAlpha *= opacity;
+  drawBitmap(ctx, fill, width, height);
+  ctx.restore();
+}
+
+function drawBitmap(ctx: CanvasRenderingContext2D, fill: ImageFill, width: number, height: number) {
   const { naturalWidth, naturalHeight } = fill.image;
   const [left, top, right, bottom] = fill.crop;
-  const [insetLeft, insetTop, insetRight, insetBottom] = fill.inset;
   const cropWidth = (1 - left - right) * naturalWidth;
   const cropHeight = (1 - top - bottom) * naturalHeight;
   if (cropWidth <= 0 || cropHeight <= 0 || width <= 0 || height <= 0) return;
+  const [insetLeft, insetTop, insetRight, insetBottom] = fill.inset;
   if (fill.tile) {
     imagePattern(ctx, fill, width, height, left * naturalWidth, top * naturalHeight, cropWidth, cropHeight);
     return;

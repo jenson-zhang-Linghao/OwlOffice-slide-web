@@ -110,7 +110,8 @@ Select **English** or **简体中文** in the top bar to switch languages withou
 
 - **Edit content.** Double-click a text box to edit it in place. Insert pictures, shapes, connectors, tables, and charts. Select multiple objects to group, align, or reorder them.
 - **Organize slides.** Drag thumbnails to reorder slides. Right-click to duplicate or hide slides and manage sections.
-- **Change backgrounds.** Choose a background under **Design** for the current slide or select **Apply to All**. Use **View → Slide Master** to edit shared graphics and backgrounds. To replace individual background overrides, check **Use master background on linked slides and layouts**, then choose **Apply & Close**.
+- **Change backgrounds.** Choose a background under **Design** for the current slide or select **Apply to All**.
+- **Slide master pictures.** Choose **View → Slide Master → Picture Background**. Select a local PNG or JPEG, choose how it fits, and adjust transparency. To remove existing background overrides, check **Use master background on linked slides and layouts**. Choose **Apply & Close**, then save the PPTX. Other masters are unaffected.
 - **Review and present.** Add speaker notes and comments. Press F5 to present from the beginning, Shift+F5 to start from the current slide, and Esc to exit.
 - **Save and export.** Choose **Save** to save your changes or **Download** for a separate copy. Use **File** to restore local drafts, export a single PNG, save a ZIP of slide images, or create an image-based PDF.
 

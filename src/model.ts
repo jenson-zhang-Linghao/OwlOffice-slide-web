@@ -80,6 +80,10 @@ export type Insets = [left: number, top: number, right: number, bottom: number];
 export interface ImageFill {
   kind: 'image';
   image: HTMLImageElement;
+  /** Backgrounds reference either a new upload or an existing part in the current package. */
+  embedded?: EmbeddedPicture;
+  mediaPart?: string;
+  opacity?: number;
   crop: Insets;
   inset: Insets;
   tile?: { scaleX: number; scaleY: number; x: number; y: number; alignment: string; flip: string };

@@ -11,7 +11,7 @@ const { editObjectText, createTextBox, objectText } = await server.ssrLoadModule
 const { alignFrames } = await server.ssrLoadModule('/src/align.ts');
 const { destination } = await server.ssrLoadModule('/src/thumbnail-order.ts');
 const { textAxes, layoutCarets, closestLine, paintText } = await server.ssrLoadModule('/src/text-layout.ts');
-const { applyLayout, slideFromLayout, withBackground, centeredCrop, masterBackgroundScope } = await server.ssrLoadModule('/src/slide-design.ts');
+const { applyLayout, slideFromLayout, withBackground, centeredCrop, backgroundPlacement, masterBackgroundScope } = await server.ssrLoadModule('/src/slide-design.ts');
 const { dragCrop, resetCrop, fillCrop, canCrop } = await server.ssrLoadModule('/src/picture-edit.ts');
 const { flipFrames, setDimension, snapMove, unitsPerCm } = await server.ssrLoadModule('/src/object-format.ts');
 const { resizeHandles, selectionFrame, objectWithFrame } = await server.ssrLoadModule('/src/object-resize.ts');
@@ -472,6 +472,46 @@ test('linear background survives a layout change and can be reset to the new def
   assert.equal(switched.background, gradient);
   assert.equal(switched.backgroundOverride, gradient);
   assert.equal(withBackground(switched, null, next).background, bg);
+});
+
+test('picture backgrounds store crop and destination margins separately, without adding a slide object', () => {
+  const deck = { width: 1600, height: 900 };
+  const image = { naturalWidth: 800, naturalHeight: 800 };
+  const zero = [0, 0, 0, 0];
+  const cover = backgroundPlacement(deck, image, 'cover');
+  assert.deepEqual(cover, { crop: [0, 0.21875, 0, 0.21875], inset: zero });
+  assert.deepEqual(backgroundPlacement(deck, image, 'contain'), { crop: zero, inset: [0.21875, 0, 0.21875, 0] });
+  assert.deepEqual(backgroundPlacement(deck, image, 'stretch'), { crop: zero, inset: zero });
+  const bg = { kind: 'image', image, ...cover, opacity: 0.65, embedded: { extension: 'png', data: new ArrayBuffer(10) } };
+  const original = slideFromLayout(layout('first', []));
+  const next = { ...layout('other', []), background: { kind: 'solid', color: '#333333' } };
+  const switched = applyLayout(withBackground(original, bg), next);
+  assert.equal(switched.background, bg);
+  assert.equal(switched.backgroundOverride.embedded, bg.embedded);
+  assert.equal(switched.objects.length, 0);
+  assert.equal(withBackground(switched, null, next).background, next.background);
+});
+
+test('image transparency affects just the picture and respects the existing canvas alpha', async () => {
+  const { paintImage } = await server.ssrLoadModule('/src/paint-fill.ts');
+  const image = { naturalWidth: 800, naturalHeight: 800 };
+  const calls = [], stack = [];
+  const ctx = {
+    globalAlpha: 0.5,
+    save() { stack.push(this.globalAlpha); },
+    restore() { this.globalAlpha = stack.pop(); },
+    drawImage(...args) { calls.push([this.globalAlpha, ...args]); },
+  };
+  const fill = { kind: 'image', image, ...backgroundPlacement({ width: 1600, height: 900 }, image, 'contain') };
+  paintImage(ctx, { ...fill, opacity: 0.75 }, 1600, 900);
+  paintImage(ctx, { ...fill, opacity: 0 }, 1600, 900);
+  assert.deepEqual(calls, [[0.375, image, 0, 0, 800, 800, 350, 0, 900, 900]]);
+  assert.equal(ctx.globalAlpha, 0.5);
+});
+
+test('picture upload rejects non-images even if the extension is PNG', async () => {
+  const { readPictureFile } = await server.ssrLoadModule('/src/image.ts');
+  await assert.rejects(readPictureFile(new File(['text'], 'background.png', { type: 'image/png' })), /PNG.*JPEG/);
 });
 
 test('a design operation restores the corresponding package on undo and redo', () => {

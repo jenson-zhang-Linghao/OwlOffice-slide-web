@@ -23,12 +23,25 @@ export function placeholderName(slot: Placeholder) {
   return title(slot) ? t('标题') : slot.role === 'subTitle' ? t('副标题') : t('正文');
 }
 
-export function centeredCrop(frame: Frame, width: number, height: number): Insets {
+export function centeredCrop(frame: Pick<Frame, 'width' | 'height'>, width: number, height: number): Insets {
   if (!frame.width || !frame.height || !width || !height) return [0, 0, 0, 0];
   const ratio = frame.width * height / (frame.height * width);
   const x = Math.min(0.49999, Math.max(0, (1 - ratio) / 2));
   const y = Math.min(0.49999, Math.max(0, (1 - 1 / ratio) / 2));
   return [x, y, x, y];
+}
+
+export type BackgroundFit = 'cover' | 'contain' | 'stretch';
+
+export function backgroundPlacement(slide: Pick<Frame, 'width' | 'height'>,
+  image: Pick<HTMLImageElement, 'naturalWidth' | 'naturalHeight'>, fit: BackgroundFit) {
+  const { naturalWidth: width, naturalHeight: height } = image;
+  const empty: Insets = [0, 0, 0, 0];
+  return {
+    crop: fit === 'cover' ? centeredCrop(slide, width, height) : empty,
+    // Contain is the inverse of cropping. Inset the destination instead of trimming the bitmap.
+    inset: fit === 'contain' ? centeredCrop({ width, height }, slide.width, slide.height) : empty,
+  };
 }
 
 function createSlots(layout: SlideLayout): SlideObject[] {

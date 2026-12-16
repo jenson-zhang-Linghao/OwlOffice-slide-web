@@ -6,9 +6,10 @@ import type { EditableSlide, SlideBackground } from './edit-session';
 import type { Presentation } from './model';
 import type { SlideLayout } from './pptx';
 import { paintSlide } from './render';
-import { layoutName } from './slide-design';
+import { backgroundPlacement, layoutName, type BackgroundFit } from './slide-design';
 
 interface Actions {
+  repaint: () => void;
   layout: (layout: SlideLayout, insert: boolean) => void;
   theme: (preset: ThemePreset) => void;
   background: (color: SlideBackground, all: boolean) => void;
@@ -23,6 +24,9 @@ export class DesignTools {
   private readonly triggers = ['add-layout', 'change-layout', 'design-layout'].map(button);
   private readonly colors = document.getElementById('background-colors')!;
   private readonly custom = document.getElementById('background-color') as HTMLInputElement;
+  private readonly fit = document.getElementById('background-fit') as HTMLSelectElement;
+  private readonly transparency = document.getElementById('background-transparency') as HTMLInputElement;
+  private readonly percent = document.getElementById('background-percent') as HTMLOutputElement;
   private readonly swatches: HTMLButtonElement[] = [];
   private layouts: SlideLayout[] = [];
   private current?: SlideLayout;
@@ -52,7 +56,7 @@ export class DesignTools {
     const update = () => {
       const count = total - (this.follow.checked ? 0 : overridden);
       document.getElementById('master-hint')!.textContent = count
-        ? t("应用后，{0} 页跟随母版背景", count) : t('勾选后可统一关联页背景');
+        ? t("应用后，{0} 页跟随母版背景", count) : t('目前 0 页跟随，勾选上方选项统一背景');
     };
     this.follow.onchange = update;
     update();
@@ -60,6 +64,19 @@ export class DesignTools {
 
   constructor(private readonly actions: Actions) {
     this.bindGradient();
+    this.fit.onchange = () => {
+      const fill = this.picture;
+      if (!fill || !this.deck) return;
+      actions.background({ ...fill, ...backgroundPlacement(this.deck, fill.image, this.fit.value as BackgroundFit) }, false);
+    };
+    this.transparency.oninput = () => {
+      this.percent.value = this.transparency.value + '%';
+      actions.repaint();
+    };
+    this.transparency.onchange = () => {
+      const preview = this.picturePreview;
+      if (preview) actions.background(preview, false);
+    };
     for (const preset of themePresets) {
       const card = document.createElement('button');
       card.type = 'button';
@@ -100,7 +117,8 @@ export class DesignTools {
     button('restore-background').addEventListener('click', () => actions.background(null, false));
     button('apply-background').addEventListener('click', () => {
       const color = this.solid;
-      if (this.slide?.background?.kind === 'linear') actions.background(this.slide.background, true);
+      if (this.picture) actions.background(this.picture, true);
+      else if (this.slide?.background?.kind === 'linear') actions.background(this.slide.background, true);
       else if (color) actions.background(this.slide?.backgroundOverride ?? { color }, true);
     });
   }
@@ -149,6 +167,35 @@ export class DesignTools {
     });
   }
 
+  private get picture() {
+    const bg = this.slide?.background;
+    return bg?.kind === 'image' && (bg.embedded || bg.mediaPart) ? bg : undefined;
+  }
+
+  // Preview slider movement on the canvas. Commit only once, on change.
+  get picturePreview() {
+    const fill = this.picture;
+    const value = this.transparency.valueAsNumber;
+    if (fill && value !== Math.round((1 - (fill.opacity ?? 1)) * 100)) {
+      return { ...fill, opacity: 1 - value / 100 };
+    }
+  }
+
+  private syncPicture() {
+    const fill = this.picture;
+    button('picture-bg').disabled = !this.slide;
+    document.getElementById('picture-bg-options')!.hidden = !fill;
+    if (!fill || !this.deck) return;
+    const deck = this.deck;
+    const fit = (['cover', 'contain', 'stretch'] as const).find(mode => {
+      const { crop, inset } = backgroundPlacement(deck, fill.image, mode);
+      return crop.every((v, i) => Math.abs(v - fill.crop[i]) < 0.00001 && Math.abs(inset[i] - fill.inset[i]) < 0.00001);
+    });
+    this.fit.value = fit ?? 'custom';
+    this.transparency.value = String(Math.round((1 - (fill.opacity ?? 1)) * 100));
+    this.percent.value = this.transparency.value + '%';
+  }
+
   private get palette() { return this.slide?.fontPalette ?? defaultFontPalette; }
   private get solid() {
     const bg = this.slide?.background;
@@ -181,7 +228,8 @@ export class DesignTools {
       const accents = themePresets[i].colors.slice(4, 10);
       card.setAttribute('aria-pressed', String(accents.every((hex, index) => this.palette.theme[index + 4].color === '#' + hex)));
     });
-    button('apply-background').disabled = (!color && !gradient) || !deck || deck.slides.length < 2;
+    this.syncPicture();
+    button('apply-background').disabled = (!color && !gradient && !this.picture) || !deck || deck.slides.length < 2;
     for (const [index, swatch] of this.swatches.entries()) {
       const choice = this.palette.theme[index];
       swatch.disabled = !slide;

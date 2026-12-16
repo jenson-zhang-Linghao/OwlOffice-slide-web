@@ -7,10 +7,10 @@ import { isConnector, type Connector } from './connectors';
 import { writeTheme, type ThemePreset } from './themes';
 import JSZip from 'jszip';
 import { newSection } from './slide-batch';
-import { objectText, type EditablePresentation, type EditableSlide } from './edit-session';
+import { objectText, type EditablePresentation, type EditableSlide, type SlideBackground } from './edit-session';
 import { changedRange, formatText, mergeRunStyles, joinText, replaceText, type ParagraphStyle, type RunStyle, type TextEdit, type TextLine } from './edit-text';
 import { cssToHex } from './font-colors';
-import type { EmbeddedPicture, Frame, Group, Paragraph, Picture, Shape, SlideObject, Table, TableBorder, TableCell, TextBody } from './model';
+import type { EmbeddedPicture, Frame, Group, Insets, Paragraph, Picture, Shape, SlideObject, Table, TableBorder, TableCell, TextBody } from './model';
 import { attr, child, children, number, relationshipId, relationshipPath, resolvePart } from './ooxml';
 import type { PptxSource } from './pptx';
 
@@ -541,9 +541,9 @@ function writePictureMask(node: Element, picture: Picture, ns: Namespaces) {
   }
 }
 
-function writeCrop(fill: Element, picture: Picture, ns: Namespaces) {
+function writeCrop(fill: Element, crop: Insets, ns: Namespaces) {
   child(fill, 'srcRect')?.remove();
-  const [l, t, r, b] = picture.fill.crop.map(value => Math.round(value * 100000));
+  const [l, t, r, b] = crop.map(value => Math.round(value * 100000));
   if (l || t || r || b) child(fill, 'blip')!.after(element(fill, ns.a, 'a:srcRect', { l, t, r, b }));
 }
 
@@ -564,7 +564,7 @@ function updatePicture(node: Element, picture: Picture, ns: Namespaces, drawing:
     stretch.append(element(fill, ns.a, 'a:fillRect'));
     fill.append(stretch);
   }
-  writeCrop(fill, picture, ns);
+  writeCrop(fill, picture.fill.crop, ns);
 }
 
 function makePicture(tree: Element, picture: Picture & SlideObject, id: number, ns: Namespaces, drawing: DrawingContext) {
@@ -578,7 +578,7 @@ function makePicture(tree: Element, picture: Picture & SlideObject, id: number, 
   child(child(node, 'nvPicPr'), 'cNvPr')!.setAttribute('name', picture.name ?? t("图片 {0}", id));
   if (picture.geometry) writePictureMask(node, picture, ns);
   if (picture.placeholder) writePlaceholder(node, picture, ns);
-  writeCrop(child(node, 'blipFill')!, picture, ns);
+  writeCrop(child(node, 'blipFill')!, picture.fill.crop, ns);
   setFrame(node, picture.frame, ns);
   return node;
 }
@@ -856,15 +856,14 @@ function applySlide(root: Element, slide: EditableSlide, ns: Namespaces, drawing
   return diagrams;
 }
 
-// Limit cleanup to detached chart parts. A slide copy may still use the chart,
-// and several charts (or other embedded objects) may refer to the same workbook.
-async function removeUnusedChartData(zip: JSZip, types: Element, directory: string, detached: Set<string>) {
-  if (!detached.size) return false;
+// A copied slide or another master may still use a detached image, chart or workbook.
+async function removeUnusedParts(zip: JSZip, types: Element, directory: string, detached: Set<string>, images: Set<string>) {
+  if (!detached.size && !images.size) return false;
   const charts = new Set(children(types, 'Override').flatMap(node => {
     const path = attr(node, 'PartName')?.slice(1);
     return path && detached.has(path) && attr(node, 'ContentType')?.endsWith('.drawingml.chart+xml') ? [path] : [];
   }));
-  if (!charts.size) return false;
+  if (!charts.size && !images.size) return false;
   const books = new Map<string, Set<string>>();
   for (const rels of zip.file(/\.rels$/)) {
     const from = rels.name.replace(/(^|\/)_rels\//, '$1').slice(0, -5);
@@ -875,13 +874,14 @@ async function removeUnusedChartData(zip: JSZip, types: Element, directory: stri
       const target = resolvePart(from, attr(rel, 'Target') ?? '');
       if (!target) continue;
       charts.delete(target);
+      images.delete(target);
       if (!target.startsWith(directory + 'embeddings/') || !/\.xlsx$/i.test(target)) continue;
       const users = books.get(target) ?? new Set<string>();
       users.add(from);
       books.set(target, users);
     }
   }
-  const unused = new Set(charts);
+  const unused = new Set([...charts, ...images]);
   for (const [path, users] of books) if ([...users].every(part => charts.has(part))) unused.add(path);
   for (const path of unused) {
     zip.remove(path);
@@ -979,15 +979,24 @@ function slideChanged(slide: EditableSlide) {
     Boolean(slide.hideMaster) !== Boolean(original?.hideMaster);
 }
 
-function writeBackground(root: Element, slide: EditableSlide, ns: Namespaces) {
-  const color = slide.backgroundOverride;
-  if (color === undefined) return;
+function writeBackground(root: Element, color: SlideBackground, ns: Namespaces, imageId?: string) {
   const content = child(root, 'cSld')!;
   child(content, 'bg')?.remove();
   if (!color) return;
   const bg = element(content, ns.p, 'p:bg');
   const props = bg.appendChild(element(bg, ns.p, 'p:bgPr'));
-  if ('kind' in color) {
+  if ('kind' in color && color.kind === 'image') {
+    if (!imageId) throw new Error(t('找不到新增图片的数据。'));
+    const fill = props.appendChild(element(props, ns.a, 'a:blipFill'));
+    const blip = fill.appendChild(element(fill, ns.a, 'a:blip'));
+    blip.setAttributeNS(ns.r, 'r:embed', imageId);
+    const amt = Math.round((color.opacity ?? 1) * 100000);
+    if (amt !== 100000) blip.append(element(blip, ns.a, 'a:alphaModFix', { amt }));
+    writeCrop(fill, color.crop, ns);
+    const stretch = fill.appendChild(element(fill, ns.a, 'a:stretch'));
+    const [l, tInset, r, b] = color.inset.map(value => Math.round(value * 100000));
+    stretch.append(element(stretch, ns.a, 'a:fillRect', { l, t: tInset, r, b }));
+  } else if ('kind' in color) {
     const fill = props.appendChild(element(props, ns.a, 'a:gradFill'));
     const list = fill.appendChild(element(fill, ns.a, 'a:gsLst'));
     for (const stop of color.stops) {
@@ -1089,6 +1098,37 @@ export async function writePptx(document: EditablePresentation, source: PptxSour
     media.set(picture, part);
     return part;
   };
+  // Each slide, layout and master owns its relationship IDs, even when the media is shared.
+  const detachedImages = new Set<string>();
+  async function updateBackground(root: Element, part: string, value?: SlideBackground, newRels?: Element) {
+    if (value === undefined) return;
+    const old = child(child(child(child(child(root, 'cSld'), 'bg'), 'bgPr'), 'blipFill'), 'blip');
+    const oldId = old && relationshipId(old, 'embed');
+    const picture = value && 'kind' in value && value.kind === 'image' ? value : undefined;
+    if (!oldId && !picture) return writeBackground(root, value, ns);
+    const path = relationshipPath(part);
+    const rels = newRels ?? await readXml(zip, path) ?? createRelationships();
+    const images = children(rels, 'Relationship').filter(rel =>
+      attr(rel, 'Type') === ns.r + '/image' && attr(rel, 'TargetMode') !== 'External');
+    const target = (rel: Element) => resolvePart(part, attr(rel, 'Target') ?? '');
+    let id: string | undefined;
+    if (picture) {
+      const mediaPart = picture.embedded ? registerPicture(picture.embedded) : picture.mediaPart;
+      if (!mediaPart || !zip.file(mediaPart)) throw new Error(t('找不到新增图片的数据。'));
+      id = attr(images.find(rel => target(rel) === mediaPart), 'Id')
+        ?? addRelationship(rels, part, mediaPart, ns.r + '/image');
+    }
+    writeBackground(root, value, ns, id);
+    if (oldId && oldId !== id && !Array.from(root.getElementsByTagNameNS('*', '*')).some(node =>
+      relationshipId(node, 'embed') === oldId || relationshipId(node) === oldId || relationshipId(node, 'link') === oldId)) {
+      const previous = images.find(rel => attr(rel, 'Id') === oldId);
+      const priorPart = previous && target(previous);
+      if (priorPart && priorPart.startsWith(directory + 'media/')) detachedImages.add(priorPart);
+      previous?.remove();
+    }
+    if (!newRels) saveXml(zip, path, rels);
+  }
+
   // Never overwrite a chart shared by another slide or a pasted copy.
   const discardedCharts = new Set<string>();
   let chartNumber = 0;
@@ -1176,7 +1216,7 @@ export async function writePptx(document: EditablePresentation, source: PptxSour
       if (slideChanged(slide)) {
         const root = await readXml(zip, part);
         if (!root) throw new Error(t('无法读取需要保存的幻灯片。'));
-        writeBackground(root, slide, ns);
+        await updateBackground(root, part, slide.backgroundOverride);
         if (Boolean(slide.hideMaster) !== Boolean(original.hideMaster)) {
           if (slide.hideMaster) root.setAttribute('showMasterSp', '0');
           else root.removeAttribute('showMasterSp');
@@ -1219,9 +1259,9 @@ export async function writePptx(document: EditablePresentation, source: PptxSour
     const part = nextPart(zip, directory + 'slides/slide');
     const root = parseXml(`<p:sld ${declarations(ns)}><p:cSld>${slideTree}</p:cSld>${colorMapping}</p:sld>`);
     if (slide.hideMaster || !slide.layoutPart) root.setAttribute('showMasterSp', '0');
-    writeBackground(root, slide, ns);
     if (slide.hidden) root.setAttribute('show', '0');
     const slideRels = createRelationships();
+    await updateBackground(root, part, slide.backgroundOverride, slideRels);
     addRelationship(slideRels, part, slideLayout, ns.r + '/slideLayout');
     applySlide(root, slide, ns, { sources: objectCopySources, part, relations: slideRels, registerPicture, registerChart, discardedCharts });
     saveXml(zip, part, root);
@@ -1260,7 +1300,7 @@ export async function writePptx(document: EditablePresentation, source: PptxSour
     for (const layoutPart of edit.resetLayouts ?? []) {
       const layout = await readXml(zip, layoutPart);
       if (layout?.localName !== 'sldLayout') throw new Error(t('无法更新版式背景。'));
-      child(child(layout, 'cSld'), 'bg')?.remove();
+      await updateBackground(layout, layoutPart, null);
       saveXml(zip, layoutPart, layout);
     }
     const draft = edit.master;
@@ -1268,7 +1308,7 @@ export async function writePptx(document: EditablePresentation, source: PptxSour
     const part = draft.source.slides[0].part;
     const root = await readXml(zip, part);
     if (root?.localName !== 'sldMaster') throw new Error(t('无法保存幻灯片母版。'));
-    writeBackground(root, slide, ns);
+    await updateBackground(root, part, slide.backgroundOverride);
     if (slide.objects !== slide.source?.original.objects) {
       const sources = await readObjectCopySources(zip, draft.document, draft.source);
       const rels = relationshipPath(part);
@@ -1278,7 +1318,7 @@ export async function writePptx(document: EditablePresentation, source: PptxSour
     }
     saveXml(zip, part, root);
   }
-  const removedCharts = await removeUnusedChartData(zip, types, directory, discardedCharts);
-  if (slidesChanged || hasReview || media.size || chartNumber || removedCharts) saveXml(zip, '[Content_Types].xml', types);
+  const removedParts = await removeUnusedParts(zip, types, directory, discardedCharts, detachedImages);
+  if (slidesChanged || hasReview || media.size || chartNumber || removedParts) saveXml(zip, '[Content_Types].xml', types);
   return zip.generateAsync({ type: 'blob', mimeType: pptxType, compression: 'DEFLATE' });
 }
