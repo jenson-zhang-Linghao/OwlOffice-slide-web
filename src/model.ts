@@ -274,6 +274,15 @@ export interface SlideComment {
 }
 
 export interface Slide {
+  /** Present only in the slide master editing session. */
+  design?: {
+    kind: 'master' | 'layout';
+    owner: string;
+    uses: number;
+    overrides: number;
+    guides?: SlideObject[];
+    follow?: boolean;
+  };
   notes?: string;
   comments?: SlideComment[];
   commentsLocked?: boolean;

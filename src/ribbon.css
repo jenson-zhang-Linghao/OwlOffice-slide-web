@@ -404,12 +404,15 @@
 #master-controls { font-size: 12px; white-space: nowrap; }
 #apply-master { margin-inline-start: 6px; background: white; color: #174781; }
 .quick-access:has(#master-controls:not([hidden])) > button,
-.ribbon:has(#master-controls:not([hidden])) #panel-design :is([aria-label="整篇主题"], [aria-label="Presentation theme"], #design-layout, .design-current, .ribbon-options, #apply-background) { display: none; }
+.ribbon:has(#master-controls:not([hidden])) #panel-design :is([aria-label="整篇主题"], [aria-label="Presentation theme"], #design-layout, .design-current, #apply-background) { display: none; }
 #master-scope { display: grid; gap: 5px; font-size: 12px; white-space: nowrap; }
 #master-scope label { display: flex; align-items: center; gap: 4px; cursor: pointer; }
 #master-scope input { accent-color: #2b579a; margin: 0; }
 #master-hint { color: #51627a; }
-#master-scope:has(input:disabled) label { display: none; }
+#master-scope strong, #master-hint { overflow: hidden; text-overflow: ellipsis; }
+#layout-tools .ribbon-stack button { height: 28px; }
+#layout-tools .ribbon-stack { gap: 1px; }
+#layout-tools .ribbon-group-body { flex-shrink: 0; }
 .ribbon-group-body [data-edit-master][data-close] { color: #244f8e; border-radius: 4px; background: #edf4ff; border-color: #bfd2ec; }
 #apply-master:hover { color: #174781; background: #e1edff; }
 @media (max-width: 560px) {

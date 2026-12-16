@@ -1,4 +1,6 @@
 import { t } from './i18n';
+import { layoutName, masterBackgroundScope } from './slide-design';
+import type { EditableSlide } from './edit-session';
 import type { Frame, Presentation, Slide, SlideObject, SlideSection } from './model';
 import { drawingFillNode, readEffects, readFill, readImageFill, readStroke, readTheme, themeFontPalette, type Theme } from './drawing';
 import { attr, child, children, emu, isTrue, number, PptxPackage, relationshipId } from './ooxml';
@@ -297,7 +299,7 @@ async function readSlide(pack: PptxPackage, part: string, index: number, mainPar
   const showMaster = !['0', 'false'].includes(attr(layout, 'showMasterSp') ?? '');
   const layers = await Promise.all([
     masterPart && showMaster ? readObjects(child(child(master, 'cSld'), 'spTree'), { ...ctx, part: masterPart }, true) : [],
-    layoutPart ? readObjects(child(child(layout, 'cSld'), 'spTree'), { ...ctx, part: layoutPart }, true) : [],
+    layoutPart ? readObjects(child(child(layout, 'cSld'), 'spTree'), { ...ctx, part: layoutPart }, true, 0, template ? '' : undefined) : [],
     readObjects(tree, ctx, false, 0, ''),
   ]);
   const titleShape = children(tree, 'sp').find((shape) => titleTypes.has(attr(placeholder(shape), 'type') ?? ''));
@@ -331,8 +333,7 @@ function layoutSkeleton(layout: Element) {
 }
 
 // Expose only shared artwork. Placeholder samples and text styles stay in the master XML.
-export async function readMasterSource(source: PptxSource, part: string): Promise<PptxSource> {
-  const pack = await PptxPackage.open(source.data);
+async function readMasterArtwork(pack: PptxPackage, part: string) {
   const master = await pack.xml(part);
   if (master?.localName !== 'sldMaster') throw new Error(t('无法读取当前幻灯片母版。'));
   const themePart = await pack.related(part, 'theme');
@@ -344,8 +345,35 @@ export async function readMasterSource(source: PptxSource, part: string): Promis
   const ctx: ReadContext = { pack, master, masterPart: part, part, theme, onUnsupported: () => { omitted++; } };
   const background = await readFill(drawingFillNode(child(bg, 'bgPr')), child(bg, 'bgRef'), part, ctx);
   const objects = await readObjects(child(content, 'spTree'), ctx, true, 0, '');
-  const original = { name: t('幻灯片母版'), fontPalette: themeFontPalette(theme), background, customBackground: !!bg, objects, omitted };
-  return { data: source.data, mainPart: source.mainPart, layouts: [], themeParts: [], slides: [{ part, relationship: '', original }] };
+  return { fontPalette: themeFontPalette(theme), background, customBackground: !!bg, objects, omitted };
+}
+
+export async function readMasterSource(source: PptxSource, part: string, pages: EditableSlide[]): Promise<PptxSource> {
+  const pack = await PptxPackage.open(source.data);
+  const slides: PptxSlideSource[] = [];
+  const owners = new Set(source.layouts.map(item => item.masterPart));
+  if (source.masterPart) owners.add(source.masterPart);
+  owners.add(part);
+  for (const owner of owners) {
+    const layouts = source.layouts.filter(layout => layout.masterPart === owner);
+    const { total, overridden } = masterBackgroundScope(pages, source, owner);
+    const master = await readMasterArtwork(pack, owner);
+    slides.push({ part: owner, relationship: '', original: {
+      ...master, name: layouts[0]?.masterName ?? t('幻灯片母版'),
+      design: { kind: 'master', owner, uses: total, overrides: overridden },
+    } });
+    for (const layout of layouts) {
+      const linked = pages.filter(page => (page.layoutPart ?? (!page.source ? source.blankLayout : undefined)) === layout.part);
+      slides.push({ part: layout.part, relationship: '', original: {
+        name: layoutName(layout), fontPalette: layout.fontPalette, hideMaster: layout.hideMaster,
+        background: layout.customBackground ? layout.background : master.background, customBackground: layout.customBackground,
+        masterObjects: master.objects, objects: layout.layoutObjects ?? [], omitted: layout.omitted,
+        design: { kind: 'layout', owner, uses: linked.length, overrides: linked.filter(p => p.customBackground).length,
+          guides: layout.objects },
+      } });
+    }
+  }
+  return { data: source.data, mainPart: source.mainPart, layouts: [], themeParts: [], slides };
 }
 
 export async function readPptxDocument(data: ArrayBuffer): Promise<{ presentation: Presentation; source: PptxSource }> {
@@ -407,6 +435,7 @@ export async function readPptxDocument(data: ArrayBuffer): Promise<{ presentatio
         const slide = await readSlide(pack, part, 0, mainPart, defaults, tableStyles, layoutSkeleton(layout));
         const objects = slide.objects.map(({ origin: _origin, ...shape }) => shape);
         layouts.push({ ...slide, part, type, name, masterPart: master, masterName, objects,
+          hideMaster: ['0', 'false'].includes(attr(layout, 'showMasterSp') ?? ''),
           customBackground: Boolean(child(child(layout, 'cSld'), 'bg')) });
       } catch {
         // An unused damaged layout should not prevent opening the slides.

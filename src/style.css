@@ -379,3 +379,41 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 #show-number { bottom: 82px; left: 50%; transform: translateX(-50%); padding: 10px 18px; font-size: 18px; }
 .stage[data-idle] #show-controls:not(:hover,:focus-within) { opacity: 0; pointer-events: none; }
 .stage[data-idle] #viewport { cursor: none; }
+
+/* Master view keeps the artwork preview larger than its indented layouts. */
+.rail:has([data-masters]) { min-width: 0; }
+.thumbnails[data-masters] { padding: 10px; }
+.thumbnail[data-design] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 4px;
+  align-items: center;
+  padding: 8px;
+  position: relative;
+}
+.thumbnail[data-design] .thumbnail-canvas { grid-column: 1 / -1; width: 100%; }
+.thumbnail[data-design] strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 500; }
+.thumbnail[data-design] small { color: #746b64; font-size: 10px; white-space: nowrap; }
+.thumbnail[data-design=master] strong { font-weight: 650; }
+.thumbnail[data-design=master]:not(:first-child) { margin-top: 16px; }
+.thumbnail[data-design=layout] { width: calc(100% - 32px); margin-left: 32px; }
+.thumbnail[data-design=layout]::before, .thumbnail[data-design=layout]::after {
+  content: ''; position: absolute; left: -18px; width: 15px; height: calc(50% + 4px); border-left: 1px solid #cfc7c1;
+}
+.thumbnail[data-design=layout]::before { bottom: 50%; border-bottom: 1px solid #cfc7c1; }
+.thumbnail[data-design=layout]::after { top: 50%; }
+.thumbnail[data-design=layout]:not(:has(+ [data-design=layout]))::after { display: none; }
+#app:has([data-masters]) #page-status { max-width: 30vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (min-width: 561px) and (max-width: 960px) {
+  .thumbnail[data-design=layout] { width: calc(100% - 20px); margin-left: 20px; }
+  .thumbnail[data-design=layout]::before, .thumbnail[data-design=layout]::after { left: -12px; width: 10px; }
+}
+@media (max-width: 560px) {
+  .thumbnails[data-masters] { padding: 4px; }
+  .thumbnail[data-design] { flex: 0 0 116px; min-width: 0; padding: 5px; gap: 4px; }
+  .thumbnail[data-design] strong { font-size: 10px; }
+  .thumbnail[data-design] small, .thumbnail[data-design=layout]::before, .thumbnail[data-design=layout]::after { display: none; }
+  .thumbnail[data-design=layout] { flex-basis: 98px; margin: 6px 2px 0; }
+  .thumbnail[data-design=master]:not(:first-child) { margin: 0 0 0 8px; }
+  .thumbnail[data-design] .thumbnail-canvas { max-height: 58px; object-fit: contain; }
+}

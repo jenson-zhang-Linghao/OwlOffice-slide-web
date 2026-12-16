@@ -1444,3 +1444,81 @@ test('a binary PowerPoint 97–2003 file opens with slides, images and per-slide
     'Material and light', undefined, undefined]);
   assert.ok(slides.every(s => !s.hidden && !s.omitted));
 });
+
+const { changeLayoutTree, inheritMasterDesign, layoutActions, toggleMasterFollow, clearLinkedBackgrounds } =
+  await server.ssrLoadModule('/src/master-design.ts');
+
+function designNode(owner, part, uses = 0, overrides = 0) {
+  const original = { name: part, objects: [], omitted: 0,
+    design: { kind: owner === part ? 'master' : 'layout', owner, uses, overrides } };
+  return { ...original, source: { part, original } };
+}
+
+test('the layout tree inserts into the correct family and protects used and last layouts', () => {
+  const a = designNode('m', 'm'), b = designNode('n', 'n');
+  const slides = [a, designNode('m', 'title', 2), designNode('m', 'content'), b, designNode('n', 'blank')];
+  for (const i of [0, 1, 3, 4]) assert.equal(changeLayoutTree(slides, i, 'delete'), undefined);
+  assert.equal(layoutActions(slides, 2).delete, true);
+  const fresh = changeLayoutTree(slides, 0, 'add');
+  assert.equal(fresh.index, 3);
+  assert.equal(fresh.slides[3].design.owner, 'm');
+  assert.equal(fresh.slides[4], b);
+  assert.equal(changeLayoutTree(fresh.slides, 3, 'rename', ' title '), undefined);
+  const renamed = changeLayoutTree(fresh.slides, 3, 'rename', ' Cover ');
+  assert.equal(renamed.slides[3].name, 'Cover');
+  assert.deepEqual(changeLayoutTree(renamed.slides, 3, 'delete').slides, slides);
+});
+
+test('layout duplication preserves artwork and guides while keeping the original source for export', () => {
+  const layout = designNode('m', 'content', 2, 1);
+  layout.design.guides = [textShape('')];
+  layout.objects = [textShape('mark')];
+  const slides = [designNode('m', 'm'), layout];
+  const duplicate = changeLayoutTree(slides, 1, 'duplicate').slides[2];
+  assert.equal(duplicate.source, layout.source);
+  assert.equal(duplicate.duplicate, true);
+  assert.equal(duplicate.design.uses, 0);
+  assert.equal(duplicate.design.overrides, 0);
+  assert.equal(duplicate.design.guides, layout.design.guides);
+  assert.equal(duplicate.objects, layout.objects);
+  assert.equal(layout.design.uses, 2);
+  assert.equal(slides.length, 2);
+});
+
+test('master changes flow to child previews, except for local backgrounds, and can be undone', () => {
+  const root = designNode('m', 'm', 2), child = designNode('m', 'a', 1);
+  const own = withBackground(designNode('m', 'b', 1), { color: '#ff0000' });
+  const other = designNode('n', 'n');
+  const source = { slides: [root, child, own, other].map(original => ({ part: original.name, original })) };
+  const draft = new EditSession({ width: 1600, height: 900 }, source);
+  const updated = { ...withBackground(root, { color: '#003366' }), objects: [textShape('master')] };
+  draft.replaceSlide(0, updated);
+  let [, a, b, n] = draft.document.slides;
+  assert.equal(a.background, updated.background);
+  assert.equal(a.masterObjects, updated.objects);
+  assert.equal(a.objects.length, 0);
+  assert.equal(b.background, own.background);
+  assert.equal(n.background, undefined);
+  draft.apply(0, toggleMasterFollow(draft.document.slides, 0, true));
+  assert.equal(draft.document.slides[2].background, updated.background);
+  assert.equal(draft.document.slides[2].backgroundOverride, null);
+  draft.apply(0, toggleMasterFollow(draft.document.slides, 0, false));
+  assert.equal(draft.document.slides[2].background, own.background);
+  draft.undo(0);
+  assert.equal(draft.document.slides[2].background, updated.background);
+  draft.redo(0);
+  assert.equal(draft.document.slides[2].background, own.background);
+});
+
+test('clearing linked page backgrounds distinguishes the chosen layout from sibling layouts and other masters', () => {
+  const source = { layouts: ['a', 'b', 'c'].map(part => ({ part, masterPart: part === 'c' ? 'n' : 'm' })) };
+  const pages = source.layouts.map(item => ({ layoutPart: item.part, customBackground: true, objects: [] }));
+  const drafts = [designNode('m', 'm', 2), designNode('m', 'a', 1), designNode('m', 'b', 1), designNode('n', 'n', 1)];
+  const scoped = clearLinkedBackgrounds(pages, source, toggleMasterFollow(drafts, 1, true));
+  assert.deepEqual(scoped.map(s => s.customBackground), [false, true, true]);
+  const family = clearLinkedBackgrounds(pages, source, toggleMasterFollow(drafts, 0, true));
+  assert.deepEqual(family.map(s => s.customBackground), [false, false, true]);
+  assert.equal(family[2], pages[2]);
+  assert.ok(pages.every(p => p.customBackground));
+  assert.equal(inheritMasterDesign(drafts)[1].masterObjects, drafts[0].objects);
+});

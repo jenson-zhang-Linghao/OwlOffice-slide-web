@@ -197,9 +197,21 @@
               <div id="master-scope" hidden>
                 <strong id="master-summary"></strong>
                 <label title="关闭母版视图时，移除关联页及其所用版式的独立背景。其他母版不受影响。">
-                  <input type="checkbox" id="follow-master">清除页面和版式背景，跟随母版
+                  <input type="checkbox" id="follow-master"><span id="master-follow-label">清除页面和版式背景，跟随母版</span>
                 </label>
                 <span id="master-hint" role="status"></span>
+              </div>
+            </div>
+          </section>
+          <section class="ribbon-group" id="layout-tools" aria-label="管理版式" hidden>
+            <div class="ribbon-group-body">
+              <div class="ribbon-group-body ribbon-stack">
+                <button type="button" data-layout-action="add"><span data-icon="add-slide"></span>新建版式</button>
+                <button type="button" data-layout-action="duplicate"><span data-icon="stack"></span>复制版式</button>
+              </div>
+              <div class="ribbon-group-body ribbon-stack">
+                <button type="button" data-layout-action="rename"><span data-icon="text"></span>重命名版式</button>
+                <button type="button" data-layout-action="delete"><span data-icon="delete-slide"></span>删除版式</button>
               </div>
             </div>
           </section>
@@ -649,7 +661,7 @@
       <input id="file" type="file" accept=".ppt,.pptx,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation" hidden />
       <main class="workspace" id="workspace">
         <aside class="rail" id="rail" aria-label="幻灯片缩略图">
-          <div class="rail-heading"><span data-icon="stack"></span><h1>幻灯片</h1><span id="total" class="total" aria-label="幻灯片总数">0</span></div>
+          <div class="rail-heading"><span data-icon="stack"></span><h1 id="rail-title">幻灯片</h1><span id="total" class="total" aria-label="幻灯片总数">0</span></div>
           <form id="section-form" hidden>
             <label for="section-name" id="section-label">节名称</label>
             <input id="section-name" type="text" maxlength="255" required autocomplete="off" />
@@ -657,6 +669,12 @@
             <button id="cancel-section" type="button" title="取消" aria-label="取消"><span data-icon="close"></span></button>
           </form>
           <div id="thumbnails" class="thumbnails"></div>
+          <div id="layout-menu" class="slide-menu" popover role="menu" aria-label="管理版式">
+            <button type="button" role="menuitem" data-layout-action="add"><span data-icon="add-slide"></span>新建版式</button>
+            <button type="button" role="menuitem" data-layout-action="duplicate"><span data-icon="stack"></span>复制版式</button>
+            <button type="button" role="menuitem" data-layout-action="rename"><span data-icon="text"></span>重命名版式</button>
+            <button type="button" role="menuitem" data-layout-action="delete"><span data-icon="delete-slide"></span>删除版式</button>
+          </div>
           <div id="slide-menu" class="slide-menu" popover role="menu" aria-label="幻灯片操作">
             <button type="button" role="menuitem" data-slide-action="add" tabindex="-1"><span data-icon="add-slide"></span>新建幻灯片</button>
             <button type="button" role="menuitem" data-slide-action="paste" tabindex="-1"><span data-icon="paste"></span>粘贴幻灯片</button>

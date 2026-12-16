@@ -23,7 +23,8 @@ import { drawIcons } from './icons';
 import { inputBytes, presentationFormat, presentationName } from './slide-input';
 import type { Frame, Point, Presentation, Shape, SlideObject } from './model';
 import { DesignTools } from './design-tools';
-import { applyLayout, backgroundPlacement, centeredCrop, masterBackgroundScope, slideFromLayout, withBackground } from './slide-design';
+import { changeLayoutTree, clearLinkedBackgrounds, layoutActions, toggleMasterFollow, type LayoutAction } from './master-design';
+import { applyLayout, backgroundPlacement, centeredCrop, slideFromLayout, withBackground } from './slide-design';
 import type { ThemePreset } from './themes';
 import { readMasterSource, readPptxDocument, type SlideLayout } from './pptx';
 import { paintSlide } from './render';
@@ -63,6 +64,8 @@ const pictureFile = byId<HTMLInputElement>('picture-file');
 const replacementFile = byId<HTMLInputElement>('replacement-file');
 const thumbnails = byId('thumbnails');
 const slideMenu = byId('slide-menu');
+const layoutMenu = byId('layout-menu');
+const layoutButtons = document.querySelectorAll<HTMLButtonElement>('[data-layout-action]');
 const sectionForm = byId<HTMLFormElement>('section-form');
 const sectionInput = byId<HTMLInputElement>('section-name');
 const sectionMenu = byId('section-menu');
@@ -99,7 +102,7 @@ let masterMode: {
   parent: EditSession;
   page: number;
   tab: HTMLButtonElement;
-  scope: ReturnType<typeof masterBackgroundScope>;
+  thumbnailsVisible: boolean;
 } | undefined;
 let updatingDesign = false;
 let saving: EditSession | undefined;
@@ -300,7 +303,9 @@ function selectPage(index: number, scrollThumbnail = false, preserveSelection = 
   button?.setAttribute('aria-current', 'true');
   if (scrollThumbnail) button?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   const slide = deck.slides[page];
-  byId('page-status').textContent = masterMode ? t('母版 · 公共图形与背景') : t("第 {0} 张，共 {1} 张", page + 1, deck.slides.length);
+  byId('page-status').textContent = slide.design
+    ? (slide.design.kind === 'layout' ? t('版式') : t('母版')) + ' · ' + slide.name
+    : t("第 {0} 张，共 {1} 张", page + 1, deck.slides.length);
   canvas.setAttribute('aria-label', slide.name);
   const simplified = slide.objects.filter(o => o.kind === 'group' && o.diagramFallback).length;
   const warnings = [
@@ -328,12 +333,17 @@ function populateThumbnails(doc: Presentation) {
       observer.unobserve(preview);
     }
   }, { root: thumbnails, rootMargin: '80px' });
+  if (layoutMenu.matches(':popover-open')) layoutMenu.hidePopover();
+  thumbnails.toggleAttribute('data-masters', !!masterMode);
+  byId('rail-title').textContent = masterMode ? t('母版与版式') : t('幻灯片');
+  byId('rail').setAttribute('aria-label', masterMode ? t('母版与版式') : t('幻灯片缩略图'));
+  byId('total').setAttribute('aria-label', masterMode ? t('母版与版式') : t('幻灯片总数'));
   thumbnails.replaceChildren();
   thumbButtons.length = 0;
   doc.slides.forEach((slide, index) => {
     const button = document.createElement('button');
     button.className = 'thumbnail';
-    button.draggable = Boolean(editor && !browsing && doc.slides.length > 1);
+    button.draggable = Boolean(editor && !browsing && !masterMode && doc.slides.length > 1);
     if (button.draggable) button.setAttribute('aria-keyshortcuts', 'Alt+ArrowUp Alt+ArrowDown');
     button.type = 'button';
     const label = slide.hidden ? t("{0}（已隐藏）", slide.name) : slide.name;
@@ -353,7 +363,25 @@ function populateThumbnails(doc: Presentation) {
     preview.dataset.index = String(index);
     preview.setAttribute('aria-hidden', 'true');
     button.append(count, preview);
-    rail.add(button, doc.slides, index);
+    if (slide.design) {
+      const node = slide.design;
+      const root = node.kind === 'master';
+      const usage = node.uses ? t('关联 {0} 页', node.uses) : t('未使用');
+      const title = (root ? t('母版') : t('版式')) + ' · ' + slide.name;
+      button.dataset.design = node.kind;
+      button.title = title + ' · ' + usage;
+      button.setAttribute('aria-label', button.title);
+      button.setAttribute('aria-controls', 'layout-menu');
+      const caption = document.createElement('strong');
+      caption.textContent = root ? title : slide.name;
+      const badge = document.createElement('small');
+      badge.textContent = usage;
+      button.replaceChildren(preview, caption, badge);
+      button.onclick = () => selectPage(index);
+      button.ondblclick = () => runLayoutAction('rename');
+      thumbnails.append(button);
+      thumbButtons.push(button);
+    } else rail.add(button, doc.slides, index);
     thumbnailObserver!.observe(preview);
   });
 }
@@ -559,7 +587,7 @@ function syncEditorControls() {
     'present-footer': canPresent,
     'add-slide': enabled && canInsertSlide(),
     'duplicate-current-slide': enabled && !masterMode,
-    'delete-slide': enabled && (deck?.slides.length ?? 0) > rail.selected.length,
+    'delete-slide': enabled && !masterMode && (deck?.slides.length ?? 0) > rail.selected.length,
     sections: enabled && !masterMode,
     'insert-connector': enabled,
     'insert-table': enabled,
@@ -587,6 +615,14 @@ function syncEditorControls() {
   review.sync(!masterMode ? deck?.slides : undefined, page, enabled && !masterMode, browsing && !loading);
   syncAlignment(count);
   search.sync(deck, enabled);
+  if (masterMode && editor) {
+    const actions = layoutActions(editor.document.slides, page);
+    for (const button of layoutButtons) {
+      const action = button.dataset.layoutAction as LayoutAction;
+      button.disabled = !enabled || !actions[action];
+      button.title = action === 'delete' && !actions.delete ? t('无法删除正在使用或仅剩的版式。') : '';
+    }
+  }
   const slideCommands = slideActions(page);
   for (const button of sectionButtons) button.disabled = !slideCommands[button.dataset.sectionAction as SectionAction];
   const actions = objectArrangements(slide);
@@ -638,6 +674,14 @@ function replaceCurrentSlide(slide: EditableSlide, selection?: ReadonlySet<numbe
   editor.replaceSlide(page, slide);
   deck = editor.document;
   if (selection) selector.selectIndices(selection);
+  if (slide.design?.kind === 'master') {
+    thumbButtons.forEach((button, i) => {
+      if (i !== page && deck?.slides[i].design?.owner === slide.design?.owner) {
+        const child = button.querySelector('canvas');
+        if (child) thumbnailObserver?.observe(child);
+      }
+    });
+  }
   const preview = thumbButtons[page]?.querySelector('canvas');
   if (preview?.clientWidth && preview.clientHeight) paintSlide(preview, deck, slide, preview.clientWidth, preview.clientHeight);
   else if (preview) thumbnailObserver?.observe(preview);
@@ -966,6 +1010,10 @@ function showDesignSession(session: EditSession, index: number) {
 // A master draft has its own history. Only commit the parent after the edited package fully reopens.
 async function updateDesign(action: 'enter' | 'apply' | 'cancel' | ThemePreset) {
   if (!editor || !canEdit() || saving === editor) return;
+  if (action === 'apply' && masterMode && !sectionForm.hidden) {
+    sectionForm.requestSubmit();
+    if (!sectionForm.hidden) return;
+  }
   inlineText.finish();
   crop.finish(action !== 'cancel');
   selector.cancelGesture();
@@ -983,31 +1031,36 @@ async function updateDesign(action: 'enter' | 'apply' | 'cancel' | ThemePreset) 
   try {
     if (action === 'enter') {
       if (!part || masterMode) return;
-      const source = await readMasterSource(parent.source, part);
-      const scope = masterBackgroundScope(parent.document.slides, parent.source, part);
-      masterMode = { parent, page: index, tab: returnTab ?? byId('tab-design'), scope };
-      design.setMasterMode(scope);
-      showDesignSession(new EditSession(parent.document, source), 0);
+      const source = await readMasterSource(parent.source, part, parent.document.slides);
+      masterMode = { parent, page: index, tab: returnTab ?? byId('tab-design'), thumbnailsVisible: showThumbnails.checked };
+      if (!showThumbnails.checked) showThumbnails.click();
+      design.setMasterMode(true);
+      showDesignSession(new EditSession(parent.document, source), source.slides.findIndex(s => s.part === part));
       selectTab(byId('tab-design'));
       byId('panel-design').scrollLeft = 0;
       return;
     }
     if (typeof action === 'string' ? !masterMode : !!masterMode) return;
-    const reset = action === 'apply' && design.followMaster ? masterMode?.scope : undefined;
-    if (typeof action !== 'string' || (action === 'apply' && (session.dirty || reset))) {
+    if (typeof action !== 'string' || (action === 'apply' && session.dirty)) {
       const { writePptx } = await import('./pptx-write');
-      const edit = typeof action === 'string' ? { master: session, resetLayouts: reset?.layoutOverrides } : { theme: action };
+      const edit = typeof action === 'string' ? { master: session } : { theme: action };
       // Work on a snapshot so errors and cancellation cannot alter the parent.
-      const doc = reset ? { ...parent.document, slides: parent.document.slides.map(slide =>
-        reset.slideOverrides.has(slide) ? withBackground(slide, null) : slide) } : parent.document;
+      const doc = masterMode ? { ...parent.document,
+        slides: clearLinkedBackgrounds(parent.document.slides, parent.source, session.document.slides) } : parent.document;
       const blob = await writePptx(doc, parent.source, edit);
       const result = await readPptxDocument(await blob.arrayBuffer());
+      if (masterMode) {
+        // The normal reader can skip damaged unused layouts. Reject a partial master commit.
+        const expected = session.document.slides.filter(s => s.design?.kind === 'layout').length;
+        if (result.source.layouts.length < expected) throw new Error(t('无法保存幻灯片母版。'));
+      }
       parent.rebase(index, result.source);
     }
     const tab = masterMode?.tab;
     if (masterMode) {
+      if (showThumbnails.checked !== masterMode.thumbnailsVisible) showThumbnails.click();
       masterMode = undefined;
-      design.setMasterMode();
+      design.setMasterMode(false);
     }
     showDesignSession(parent, index);
     if (tab) selectTab(tab);
@@ -1027,6 +1080,68 @@ for (const button of document.querySelectorAll('[data-edit-master]')) {
 }
 byId('apply-master').addEventListener('click', () => void updateDesign('apply'));
 byId('cancel-master').addEventListener('click', () => void updateDesign('cancel'));
+
+byId<HTMLInputElement>('follow-master').onchange = event => {
+  if (!masterMode || !editor || !canEdit()) return;
+  inlineText.finish();
+  editor.apply(page, toggleMasterFollow(editor.document.slides, page, (event.target as HTMLInputElement).checked));
+  refreshDocument(page, true);
+};
+
+function runLayoutAction(action: LayoutAction, name?: string) {
+  if (layoutMenu.matches(':popover-open')) layoutMenu.hidePopover();
+  if (!masterMode || !editor || !canEdit() || !layoutActions(editor.document.slides, page)[action]) return;
+  inlineText.finish();
+  const slide = editor.document.slides[page];
+  if (action === 'rename' && name === undefined) {
+    if (!showThumbnails.checked) showThumbnails.click();
+    sectionForm.hidden = false;
+    byId('section-label').textContent = t('重命名版式');
+    sectionInput.value = slide.name;
+    sectionInput.focus();
+    sectionInput.select();
+    sectionForm.onsubmit = event => {
+      event.preventDefault();
+      if (sectionInput.value.trim()) runLayoutAction('rename', sectionInput.value.trim());
+    };
+    return;
+  }
+  if (action === 'rename' && name === slide.name) return byId('cancel-section').click();
+  const change = changeLayoutTree(editor.document.slides, page, action, name);
+  if (!change) {
+    if (action === 'rename') {
+      showError(t('版式名称已存在。'));
+      sectionInput.select();
+    }
+    return;
+  }
+  byId('notice').hidden = true;
+  editor.apply(page, change.slides);
+  refreshDocument(change.index);
+  thumbButtons[page]?.focus({ preventScroll: true });
+}
+
+for (const button of layoutButtons) {
+  button.onclick = () => runLayoutAction(button.dataset.layoutAction as LayoutAction);
+}
+
+function openLayoutMenu(index: number, x: number, y: number) {
+  if (!masterMode || !canEdit()) return;
+  selectPage(index);
+  thumbButtons[index]?.focus({ preventScroll: true });
+  layoutMenu.showPopover();
+  layoutMenu.style.left = Math.max(4, Math.min(x, innerWidth - layoutMenu.offsetWidth - 6)) + 'px';
+  layoutMenu.style.top = Math.max(4, Math.min(y, innerHeight - layoutMenu.offsetHeight - 6)) + 'px';
+  layoutMenu.querySelector<HTMLButtonElement>('button:enabled')?.focus({ preventScroll: true });
+}
+layoutMenu.onkeydown = event => {
+  event.stopPropagation();
+  if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return;
+  event.preventDefault();
+  const buttons = Array.from(layoutMenu.querySelectorAll<HTMLButtonElement>('button:enabled'));
+  const i = buttons.indexOf(document.activeElement as HTMLButtonElement);
+  buttons[(i + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length]?.focus();
+};
 
 const backgroundFile = byId<HTMLInputElement>('background-file');
 byId('picture-bg').onclick = () => backgroundFile.click();
@@ -1060,11 +1175,12 @@ backgroundFile.onchange = async () => {
 };
 
 function changeBackground(color: SlideBackground, all: boolean) {
-  if (!editor || !canEdit()) return;
+  if (!editor || !canEdit() || (all && masterMode)) return;
   inlineText.finish();
   const { layouts } = editor.source;
   const slides = editor.document.slides.map((slide, index) => {
     if (!all && index !== page) return slide;
+    if (slide.design?.kind === 'layout') return withBackground({ ...slide, suspendedBackground: undefined }, color);
     if (masterMode && color === null && slide.source) {
       const original = slide.source.original;
       return { ...slide, background: original.background, customBackground: original.customBackground, backgroundOverride: undefined };
@@ -1522,11 +1638,26 @@ thumbnails.addEventListener('focusout', () => queueMicrotask(syncHomeText));
 thumbnails.addEventListener('contextmenu', (event) => {
   const button = (event.target as Element).closest<HTMLButtonElement>('.thumbnail');
   const index = button ? thumbButtons.indexOf(button) : undefined;
-  if (openSlideMenu(event.clientX, event.clientY, index)) event.preventDefault();
+  if (masterMode && index !== undefined) {
+    event.preventDefault();
+    openLayoutMenu(index, event.clientX, event.clientY);
+  } else if (openSlideMenu(event.clientX, event.clientY, index)) event.preventDefault();
 });
 thumbnails.addEventListener('keydown', (event) => {
   const index = thumbButtons.indexOf(event.target as HTMLButtonElement);
   if (index < 0) return;
+  if (masterMode) {
+    if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+      const bounds = thumbButtons[index].getBoundingClientRect();
+      openLayoutMenu(index, bounds.right, bounds.top);
+    } else if (event.key === 'F2') runLayoutAction('rename');
+    else if (event.key === 'Delete' || event.key === 'Backspace') runLayoutAction('delete');
+    else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'd') runLayoutAction('duplicate');
+    else return;
+    event.preventDefault();
+    event.stopPropagation();
+    return;
+  }
   if (event.ctrlKey || event.metaKey) {
     const key = event.key.toLowerCase();
     if (!['a', 'c', 'x', 'v', 'd'].includes(key) || !canEdit()) return;
@@ -1827,6 +1958,7 @@ window.addEventListener('resize', schedulePaint);
 drawIcons();
 const setLocale = initializeLanguage(byId('language'), () => {
   inlineText.finish();
+  if (masterMode) design.setMasterMode(true);
   if (deck) {
     populateThumbnails(deck);
     selectPage(page, true, true, rail.selected);
@@ -1914,13 +2046,14 @@ function initializeEmbed(bridge: SlideHost) {
     setReadOnly: value => switchMode(value, value),
     setBrowseMode: value => switchMode(value, readOnly),
     goToSlide(number) {
+      if (masterMode) throw new Error('Close Slide Master before navigating to a slide.');
       if (!deck || !Number.isInteger(number) || number < 1 || number > deck.slides.length) {
         throw new RangeError('Slide number out of range.');
       }
       selectPage(number - 1, true);
     },
-    get currentSlide() { return deck ? page + 1 : 0; },
-    get slideCount() { return deck?.slides.length ?? 0; },
+    get currentSlide() { return deck ? (masterMode?.page ?? page) + 1 : 0; },
+    get slideCount() { return (masterMode?.parent.document ?? deck)?.slides.length ?? 0; },
     get isBrowsing() { return browsing; },
     get format() { return format; },
   };

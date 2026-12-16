@@ -230,7 +230,7 @@ function paintContent(ctx: CanvasRenderingContext2D, object: SlideObject, match:
   }
 }
 
-function paintPrompt(ctx: CanvasRenderingContext2D, object: SlideObject, gallery: boolean) {
+function paintPrompt(ctx: CanvasRenderingContext2D, object: SlideObject, gallery: boolean, guide = false) {
   if (object.kind !== 'shape' || !object.placeholder || (!object.editableText && object.placeholder.role !== 'pic') ||
     object.text?.paragraphs.some(p => p.runs.length)) return;
   const { width, height } = object.frame;
@@ -251,7 +251,7 @@ function paintPrompt(ctx: CanvasRenderingContext2D, object: SlideObject, gallery
     ctx.globalAlpha = 0.55;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const prompt = t('双击添加') + label;
+    const prompt = guide ? label : t('双击添加') + label;
     const size = label === t('标题') ? 40 : 26;
     if (object.text?.direction === 'eaVert') {
       const step = Math.min(width * 0.8, height * 0.92 / prompt.length, size * 1.2);
@@ -284,6 +284,7 @@ export function paintSlide(canvas: HTMLCanvasElement, doc: Presentation, slide: 
   }
   if (!slide.hideMaster) for (const object of slide.masterObjects ?? []) paintObject(ctx, object);
   for (const object of slide.layoutObjects ?? []) paintObject(ctx, object);
+  for (const guide of slide.design?.guides ?? []) paintPrompt(ctx, guide, !prompts, true);
   for (const [index, object] of slide.objects.entries()) {
     if (prompts && prompts !== 'gallery' && prompts.cropping === index && object.kind === 'picture') {
       const { width, height } = object.frame;

@@ -36,30 +36,37 @@ export class DesignTools {
   private master = false;
   private readonly follow = document.getElementById('follow-master') as HTMLInputElement;
 
-  get followMaster() { return this.master && this.follow.checked; }
-
-  setMasterMode(scope?: { total: number; overridden: number }) {
-    this.master = !!scope;
-    this.follow.checked = false;
-    document.getElementById('master-controls')!.hidden = !scope;
-    document.getElementById('master-scope')!.hidden = !scope;
-    document.getElementById('reset-background-label')!.textContent = scope ? t('还原母版背景') : t('恢复版式背景');
+  setMasterMode(enabled: boolean) {
+    this.master = enabled;
+    for (const id of ['master-controls', 'master-scope', 'layout-tools']) document.getElementById(id)!.hidden = !enabled;
     for (const trigger of document.querySelectorAll<HTMLButtonElement>('[data-edit-master]')) {
-      trigger.toggleAttribute('data-close', !!scope);
-      trigger.title = scope ? t('应用更改并返回普通视图（Esc）') : t('编辑当前母版的公共图形与背景');
-      trigger.querySelector('.master-action')!.textContent = scope ? t('关闭母版视图') : t('幻灯片母版');
+      trigger.toggleAttribute('data-close', enabled);
+      trigger.title = enabled ? t('应用更改并返回普通视图（Esc）') : t('编辑当前母版的公共图形与背景');
+      trigger.querySelector('.master-action')!.textContent = enabled ? t('关闭母版视图') : t('幻灯片母版');
     }
-    if (!scope) return;
-    const { total, overridden } = scope;
-    document.getElementById('master-summary')!.textContent = t("关联 {0} 页 · {1} 页有独立背景", total, overridden);
-    this.follow.disabled = !overridden;
-    const update = () => {
-      const count = total - (this.follow.checked ? 0 : overridden);
-      document.getElementById('master-hint')!.textContent = count
-        ? t("应用后，{0} 页跟随母版背景", count) : t('目前 0 页跟随，勾选上方选项统一背景');
-    };
-    this.follow.onchange = update;
-    update();
+  }
+
+  private syncScope(slide: EditableSlide) {
+    const node = slide.design!;
+    const layout = node.kind === 'layout';
+    const parent = layout && this.deck?.slides.find(s => s.design?.kind === 'master' && s.design.owner === node.owner);
+    const forced = !!parent && !!parent.design?.follow;
+    this.follow.checked = forced || !!node.follow;
+    // Count the current draft, including layouts edited after "follow master" was selected.
+    const children = layout ? [] : this.deck?.slides.filter(s =>
+      s.design?.owner === node.owner && s.design.kind === 'layout') ?? [];
+    const overrides = children.length ? children.reduce((sum, s) => sum + (s.customBackground
+      ? s.design!.uses : node.follow || s.design!.follow ? 0 : s.design!.overrides), 0) : node.overrides;
+    this.follow.disabled = (!overrides && !node.follow) || forced;
+    this.follow.parentElement!.hidden = !overrides && !node.follow;
+    this.follow.parentElement!.title = layout ? t('仅清除此版式关联页的独立背景。') :
+      t('关闭母版视图时，移除关联页及其所用版式的独立背景。其他母版不受影响。');
+    document.getElementById('master-follow-label')!.textContent = layout
+      ? t('清除关联页背景，跟随版式') : t('清除页面和版式背景，跟随母版');
+    document.getElementById('master-summary')!.textContent = t('关联 {0} 页 · {1} 页有独立背景', node.uses, overrides);
+    const count = node.uses - overrides;
+    document.getElementById('master-hint')!.textContent = layout ? (slide.customBackground ? t('独立背景') : t('跟随母版'))
+      : count || !node.uses || this.follow.checked ? t('应用后，{0} 页跟随母版背景', count) : t('目前 0 页跟随，勾选上方选项统一背景');
   }
 
   constructor(private readonly actions: Actions) {
@@ -218,7 +225,12 @@ export class DesignTools {
     hideMaster.disabled = !slide || (!slide.masterObjects?.length && !slide.hideMaster);
     this.custom.disabled = !slide;
     this.custom.value = color ?? '#FFFFFF';
-    button('restore-background').disabled = this.master ? slide?.backgroundOverride === undefined : !slide?.customBackground;
+    if (slide?.design) this.syncScope(slide);
+    const layout = slide?.design?.kind === 'layout';
+    document.getElementById('reset-background-label')!.textContent = !this.master ? t('恢复版式背景')
+      : layout ? t('继承母版背景') : t('还原母版背景');
+    button('restore-background').disabled = this.master && !layout ? slide?.backgroundOverride === undefined : !slide?.customBackground;
+    hideMaster.closest<HTMLElement>('.ribbon-options')!.hidden = this.master && !layout;
     const gradient = slide?.background?.kind === 'linear' ? slide.background : undefined;
     button('gradient-bg').disabled = !slide;
     document.getElementById('gradient-chip')!.style.background = gradient
@@ -229,7 +241,7 @@ export class DesignTools {
       card.setAttribute('aria-pressed', String(accents.every((hex, index) => this.palette.theme[index + 4].color === '#' + hex)));
     });
     this.syncPicture();
-    button('apply-background').disabled = (!color && !gradient && !this.picture) || !deck || deck.slides.length < 2;
+    button('apply-background').disabled = this.master || (!color && !gradient && !this.picture) || !deck || deck.slides.length < 2;
     for (const [index, swatch] of this.swatches.entries()) {
       const choice = this.palette.theme[index];
       swatch.disabled = !slide;

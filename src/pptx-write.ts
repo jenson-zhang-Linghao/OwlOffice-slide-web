@@ -1,4 +1,5 @@
 import { t } from './i18n';
+import { prepareLayouts, type MasterDraft } from './master-package';
 import { reviewChanged, reviewWriter } from './pptx-review';
 import { chartWorkbook, chartXml } from './chart-package';
 import type { Chart } from './model';
@@ -948,7 +949,7 @@ async function copySlideParts(zip: JSZip, types: Element, sourcePart: string, sl
       const type = originalType.cloneNode() as Element;
       type.setAttribute('PartName', '/' + to);
       types.append(type);
-    } else if (to === slidePart) override(types, to, 'slide');
+    } else if (to === slidePart) override(types, to, to.includes('/slideLayouts/') ? 'slideLayout' : 'slide');
     const relations = await readXml(zip, relationshipPath(from));
     if (!relations) return;
     for (const relation of children(relations, 'Relationship')) {
@@ -1054,10 +1055,7 @@ function writeSections(main: Element, slides: EditableSlide[], ids: Element[], n
   list.replaceChildren(...sections);
 }
 
-type DesignEdit = { theme: ThemePreset } | {
-  master: { document: EditablePresentation; source: PptxSource };
-  resetLayouts?: ReadonlySet<string>;
-};
+type DesignEdit = { theme: ThemePreset } | { master: MasterDraft };
 
 export async function writePptx(document: EditablePresentation, source: PptxSource, edit?: DesignEdit): Promise<Blob> {
   const slidesChanged = document.slides.length !== source.slides.length || document.slides.some((slide, index) =>
@@ -1297,28 +1295,38 @@ export async function writePptx(document: EditablePresentation, source: PptxSour
       saveXml(zip, part, theme);
     }
   } else if (edit && 'master' in edit) {
-    for (const layoutPart of edit.resetLayouts ?? []) {
-      const layout = await readXml(zip, layoutPart);
-      if (layout?.localName !== 'sldLayout') throw new Error(t('无法更新版式背景。'));
-      await updateBackground(layout, layoutPart, null);
-      saveXml(zip, layoutPart, layout);
-    }
     const draft = edit.master;
-    const slide = draft.document.slides[0];
-    const part = draft.source.slides[0].part;
-    const root = await readXml(zip, part);
-    if (root?.localName !== 'sldMaster') throw new Error(t('无法保存幻灯片母版。'));
-    await updateBackground(root, part, slide.backgroundOverride);
-    if (slide.objects !== slide.source?.original.objects) {
-      const sources = await readObjectCopySources(zip, draft.document, draft.source);
-      const rels = relationshipPath(part);
-      const relations = await readXml(zip, rels) ?? createRelationships();
-      applySlide(root, slide, ns, { sources, part, relations, registerPicture, registerChart, discardedCharts });
-      saveXml(zip, rels, relations);
+    const sources = await readObjectCopySources(zip, draft.document, draft.source);
+    const parts = await prepareLayouts(zip, types, ns, draft, (from, to) => copySlideParts(zip, types, from, to));
+    for (const slide of draft.document.slides) {
+      const original = slide.source?.original;
+      const isLayout = slide.design?.kind === 'layout';
+      const rename = isLayout && (slide.duplicate || slide.name !== original?.name);
+      const visibility = !!slide.hideMaster !== !!original?.hideMaster;
+      if (!rename && !visibility && slide.backgroundOverride === undefined && slide.objects === original?.objects) continue;
+      const part = parts.get(slide)!;
+      const root = await readXml(zip, part);
+      if (!root || root.localName !== (isLayout ? 'sldLayout' : 'sldMaster')) throw new Error(t('无法保存幻灯片母版。'));
+      if (rename) child(root, 'cSld')!.setAttribute('name', slide.name);
+      if (slide.duplicate) {
+        root.setAttribute('preserve', '1');
+        for (const id of Array.from(root.getElementsByTagNameNS('*', 'creationId'))) {
+          const ext = id.parentElement;
+          if (ext?.localName === 'ext' && ext.childElementCount === 1) ext.remove();
+        }
+      }
+      if (visibility) root.setAttribute('showMasterSp', slide.hideMaster ? '0' : '1');
+      await updateBackground(root, part, slide.backgroundOverride);
+      if (slide.objects !== original?.objects) {
+        const rels = relationshipPath(part);
+        const relations = await readXml(zip, rels) ?? createRelationships();
+        applySlide(root, slide, ns, { sources, part, relations, registerPicture, registerChart, discardedCharts });
+        saveXml(zip, rels, relations);
+      }
+      saveXml(zip, part, root);
     }
-    saveXml(zip, part, root);
   }
   const removedParts = await removeUnusedParts(zip, types, directory, discardedCharts, detachedImages);
-  if (slidesChanged || hasReview || media.size || chartNumber || removedParts) saveXml(zip, '[Content_Types].xml', types);
+  if (slidesChanged || hasReview || media.size || chartNumber || removedParts || (edit && 'master' in edit)) saveXml(zip, '[Content_Types].xml', types);
   return zip.generateAsync({ type: 'blob', mimeType: pptxType, compression: 'DEFLATE' });
 }

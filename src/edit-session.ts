@@ -1,3 +1,4 @@
+import { inheritMasterDesign } from './master-design';
 import type { Fill, Paragraph, Presentation, Shape, Slide, SlideObject, TextBody, TextStyle } from './model';
 import type { FontColor } from './font-colors';
 import type { PptxSlideSource, PptxSource } from './pptx';
@@ -11,6 +12,7 @@ export type SlideBackground = FontColor | Extract<Fill, { kind: 'linear' | 'imag
 export interface EditableSlide extends Slide {
   source?: PptxSlideSource;
   duplicate?: true;
+  suspendedBackground?: Pick<EditableSlide, 'background' | 'backgroundOverride' | 'customBackground'>;
   backgroundOverride?: SlideBackground;
 }
 export interface EditablePresentation extends Presentation { slides: EditableSlide[] }
@@ -132,7 +134,7 @@ export class EditSession {
     this.past.push({ source: this.source, document: this.document, page });
     if (this.past.length > 100) this.past.shift();
     this.future.length = 0;
-    this.document = { ...this.document, slides };
+    this.document = { ...this.document, slides: slides[0]?.design ? inheritMasterDesign(slides) : slides };
   }
 
   // Re-resolving master styles changes both the model and the XML used by subsequent saves.
