@@ -1,7 +1,7 @@
 {
   "name": "@owloffice/slide",
-  "version": "0.2.0",
-  "description": "Embeddable browser presentation viewer and PPTX editor with PPT support, slide shows and English and Chinese controls",
+  "version": "0.3.0-rc.2",
+  "description": "Embeddable browser presentation viewer and editor for PPT and PPTX, slide shows and English and Chinese controls",
   "homepage": "https://jenson-zhang-linghao.github.io/OwlOffice-slide-web/",
   "repository": {
     "type": "git",
@@ -22,6 +22,7 @@
   "scripts": {
     "dev": "vite",
     "test": "node --test tests/*.test.mjs",
+    "test:ppt": "node scripts/ppt-compat.mjs",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "build:lib": "tsc --noEmit && node scripts/build-library.mjs && tsc -p tsconfig.lib.json",

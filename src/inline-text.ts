@@ -1,3 +1,4 @@
+import { frameMatrix, groupTarget, nestedShape, replaceNested } from './group-target';
 import { t } from './i18n';
 import { cellAt, cellShape, updateCell, type TableObject } from './table-edit';
 import { canIndent } from './lists';
@@ -24,6 +25,7 @@ interface Editing {
   draft: boolean;
   versions: WeakSet<SlideObject>;
   cell?: { table: TableObject; position: number };
+  group?: { root: SlideObject; path: number[]; matrix: DOMMatrix };
 }
 
 interface EditLayout {
@@ -37,12 +39,6 @@ interface InputState { value: string; start: number; end: number }
 
 const words = new Intl.Segmenter(undefined, { granularity: 'word' });
 const xmlText = (value: string) => value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '');
-
-function frameMatrix(frame: Frame) {
-  const { x, y, width, height, rotation, flipX, flipY } = frame;
-  return new DOMMatrix().translate(x + width / 2, y + height / 2).rotate(rotation * 180 / Math.PI)
-    .scale(flipX ? -1 : 1, flipY ? -1 : 1).translate(-width / 2, -height / 2);
-}
 
 function matchChange(before: InputState, value: string, caret: number, inputType: string): TextChange {
   let { start, end } = before;
@@ -201,9 +197,15 @@ export class InlineTextEditor {
     this.begin(index, cellShape(table, position), false, point, { table, position });
   }
 
-  begin(index: number, shape: TextShape, draft: boolean, point?: Point, cell?: Editing['cell']) {
+  beginGroup(index: number, root: SlideObject, path: number[], point?: Point) {
+    const group = groupTarget(root, path, point, true);
+    const shape = group && nestedShape(root, group.path);
+    if (shape) this.begin(index, shape, false, point, undefined, group);
+  }
+
+  begin(index: number, shape: TextShape, draft: boolean, point?: Point, cell?: Editing['cell'], group?: Editing['group']) {
     this.finish();
-    this.editing = { index, shape, draft, cell, versions: new WeakSet([cell?.table ?? shape]) };
+    this.editing = { index, shape, draft, cell, group, versions: new WeakSet([group?.root ?? cell?.table ?? shape]) };
     this.paper.setAttribute('data-text-editing', '');
     this.input.hidden = false;
     this.overlay.hidden = false;
@@ -251,6 +253,10 @@ export class InlineTextEditor {
       state.cell.table = object;
       object = cellShape(object, state.cell.position);
     }
+    if (state.group && object) {
+      state.group.root = object;
+      object = nestedShape(object, state.group.path);
+    }
     if (object?.kind !== 'shape') return false;
     const value = objectText(object);
     const change = changedRange(this.input.value, value);
@@ -272,7 +278,7 @@ export class InlineTextEditor {
     const shape = this.previewShape();
     if (state.draft) return [...objects, shape];
     if (!this.composition) return objects;
-    const preview = state.cell ? updateCell(state.cell.table, state.cell.position, shape) : shape;
+    const preview = state.group ? replaceNested(state.group.root, state.group.path, shape) : state.cell ? updateCell(state.cell.table, state.cell.position, shape) : shape;
     return objects.map((object, index) => index === state.index ? preview : object);
   }
 
@@ -290,8 +296,8 @@ export class InlineTextEditor {
     ctx.clearRect(0, 0, width, height);
     ctx.setTransform(width / size.width, 0, 0, height / size.height, 0, 0);
     const unit = size.width / Math.max(1, this.canvas.clientWidth);
-    if (state.draft || state.cell) {
-      const draft = frameMatrix(state.shape.frame);
+    if (state.draft || state.cell || state.group) {
+      const draft = this.shapeMatrix(state.shape);
       ctx.save();
       ctx.transform(draft.a, draft.b, draft.c, draft.d, draft.e, draft.f);
       ctx.setLineDash([4 * unit, 3 * unit]);
@@ -400,8 +406,9 @@ export class InlineTextEditor {
     const operation = 'text' in change && this.typing?.offset === change.start ? { ...change, typingStyle: this.typing.style } : change;
     const shape = editObjectText(state.shape, operation);
     state.shape = shape;
-    const object = state.cell ? updateCell(state.cell.table, state.cell.position, shape) : shape;
+    const object = state.group ? replaceNested(state.group.root, state.group.path, shape) : state.cell ? updateCell(state.cell.table, state.cell.position, shape) : shape;
     if (state.cell && object.kind === 'table') state.cell.table = object;
+    if (state.group) state.group.root = object;
     state.versions.add(object);
     const draft = state.draft;
     if ('text' in operation && this.typing) this.typing.offset = this.input.selectionEnd;
@@ -534,6 +541,11 @@ export class InlineTextEditor {
     return state.shape;
   }
 
+  private shapeMatrix(shape: TextShape) {
+    const matrix = frameMatrix(shape.frame);
+    return this.editing?.group?.matrix.multiply(matrix) ?? matrix;
+  }
+
   private layout() {
     if (!this.editing) return;
     if (this.metrics) return this.metrics;
@@ -541,7 +553,7 @@ export class InlineTextEditor {
     if (!ctx) return;
     const shape = this.previewShape();
     const bounds = shape.textTransform ?? shape.textBounds ?? shape.frame;
-    const matrix = frameMatrix(shape.frame);
+    const matrix = this.shapeMatrix(shape);
     if (shape.textTransform) matrix.multiplySelf(frameMatrix(shape.textTransform));
     else if (shape.textBounds) matrix.translateSelf(shape.textBounds.x, shape.textBounds.y);
     const axes = textAxes(shape.text ?? emptyTextBody, bounds);
@@ -577,7 +589,7 @@ export class InlineTextEditor {
   private inside(point: Point) {
     const shape = this.editing?.shape;
     if (!shape) return false;
-    const local = frameMatrix(shape.frame).inverse().transformPoint({ x: point[0], y: point[1] });
+    const local = this.shapeMatrix(shape).inverse().transformPoint({ x: point[0], y: point[1] });
     return local.x >= 0 && local.x <= shape.frame.width && local.y >= 0 && local.y <= shape.frame.height;
   }
 

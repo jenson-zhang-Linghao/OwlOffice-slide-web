@@ -6,7 +6,7 @@ import { paintSlide } from './render';
 export type ExportKind = 'pdf' | 'png' | 'zip';
 
 export function exportName(name: string) {
-  return name.replace(/\.(pptx?|pdf|zip|png)$/i, '').replace(/[\\/:*?"<>|\u0000-\u001F]/g, '_')
+  return name.trim().replace(/(?:\.pptx?)+$|\.(pdf|zip|png)$/i, '').replace(/[\\/:*?"<>|\u0000-\u001F]/g, '_')
     .trim().replace(/[. ]+$/, '') || t('演示文稿');
 }
 

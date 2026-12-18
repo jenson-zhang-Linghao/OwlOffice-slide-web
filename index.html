@@ -495,14 +495,18 @@
             <button type="button" id="file-open"><span data-icon="upload"></span>打开</button>
             <button type="button" id="file-save-pptx" title="保存 PPTX (Ctrl/⌘ + S)"><span data-icon="save"></span>保存</button>
           </div>
+          <div id="save-location" hidden>
+            <div><strong id="save-target"></strong><span id="save-detail"></span></div>
+            <button type="button" id="save-elsewhere" hidden>另存为</button>
+          </div>
           <div class="auto-save">
             <label><input type="checkbox" id="auto-save" checked>自动保存到此浏览器</label>
             <button type="button" id="file-save">保存草稿</button>
             <span id="draft-state" role="status"></span>
           </div>
           <form id="save-as">
-            <label for="save-name">另存为</label>
-            <div><input id="save-name" type="text" maxlength="180" autocomplete="off" required><span>.pptx</span>
+            <label for="save-name">下载副本</label>
+            <div><input id="save-name" type="text" maxlength="180" autocomplete="off" required><span id="save-extension">.pptx</span>
               <button type="submit" id="save-copy">下载</button>
             </div>
           </form>
@@ -834,6 +838,9 @@
           <div id="chart-sheet"><table aria-label="图表源数据"></table></div>
           <div id="chart-error" role="alert"></div>
           <p>在单元格中输入，或从 Excel 粘贴多行数据。空白数值表示缺失。</p>
+          <p id="chart-excel-hint" hidden>灰色单元格为只读。保存时保留 Excel 工作簿和公式。公式显示缓存值，请在 Excel 中重新计算。</p>
+          <p id="chart-graph-hint" hidden>保存时保留 Microsoft Graph 格式。可修改类别、系列名称和数值，不能增删行列或更改图表类型。</p>
+          <p id="chart-ppt-hint" hidden>保存为 PPT 时会嵌入 OpenDocument 图表。部分软件只能显示预览，重新在本编辑器中打开可修改数据。</p>
           <p id="chart-import-hint" hidden>修改数据会重建内嵌工作簿，公式和额外工作表不会带入新表。仅改样式会保留原工作簿。</p>
         </aside>
         <aside id="search-pane" class="selection-pane" aria-label="查找和替换" hidden>

@@ -14,6 +14,8 @@ const recent = 'slide.unsavedDraft';
 interface Host {
   deck: () => Presentation | undefined;
   embedded: boolean;
+  saveTarget: () => { kind: 'app' | 'download' } | { kind: 'file'; name?: string };
+  saveAs: () => void;
   browsing: () => boolean;
   page: () => number;
   prepare: () => void;
@@ -69,6 +71,10 @@ export class FileMenu {
     for (const [id, action] of [['file-new', 'new-deck'], ['file-open', 'open'], ['file-save-pptx', 'save']]) {
       button(id).onclick = () => { this.menu.hidePopover(); button(action).click(); };
     }
+    button('save-elsewhere').onclick = () => {
+      this.menu.hidePopover();
+      this.host.saveAs();
+    };
     get('save-as').onsubmit = e => {
       e.preventDefault();
       if (button('save-copy').disabled) return;
@@ -159,17 +165,21 @@ export class FileMenu {
 
   saved(kind: 'saved' | 'downloaded', name?: string) {
     this.lastSave = kind;
-    const feedback = get('save-feedback');
-    feedback.textContent = kind === 'saved' ? t('已保存') : t('下载已开始');
-    feedback.hidden = false;
-    clearTimeout(this.feedbackTimer);
-    this.feedbackTimer = window.setTimeout(() => { feedback.hidden = true; }, 2200);
+    this.feedback(kind === 'saved' ? (name ? t('已保存到 {0}', name) : t('已保存')) : t('下载已开始'));
     if (name) {
       this.filename = name;
       if (this.draft) this.draft.name = name;
       get('filename').textContent = get('filename').title = name;
     }
     if (!this.session?.dirty) this.dismiss();
+  }
+
+  feedback(message: string) {
+    const feedback = get('save-feedback');
+    feedback.textContent = message;
+    feedback.hidden = false;
+    clearTimeout(this.feedbackTimer);
+    this.feedbackTimer = window.setTimeout(() => { feedback.hidden = true; }, 2200);
   }
 
   private update() {
@@ -181,12 +191,22 @@ export class FileMenu {
     get('draft-state').textContent = summary;
     status.toggleAttribute('data-error', state === 'failed');
     const locked = this.host.browsing();
+    const target = this.host.saveTarget();
+    const name = target.kind === 'file' ? target.name : undefined;
+    get('save-location').hidden = locked || !this.session;
+    get('save-target').textContent = target.kind === 'app' ? t('保存到当前应用') :
+      target.kind === 'download' ? t('下载副本') : t('保存到文件');
+    get('save-detail').textContent = target.kind === 'app' ? t('由当前应用接收文稿') :
+      target.kind === 'download' ? t('此浏览器保存时会下载副本') : name ?? t('首次保存时选择文件位置');
+    button('save-elsewhere').hidden = !name;
+    button('save-elsewhere').disabled = locked || !this.session || this.busy;
     const saved = this.lastSave && !this.session?.dirty;
     status.textContent = locked || !this.session ? t('只读浏览') : this.busy ? t('正在保存…')
       : saved ? (this.lastSave === 'saved' ? t('已保存') : t('下载已开始'))
-      : state === 'failed' || state === 'saving' || state === 'saved' ? summary
+      : state === 'saved' && this.session.dirty ? t('草稿已存 · 文件未保存')
+      : state === 'failed' || state === 'saving' ? summary
       : this.session.dirty ? t('有未保存的更改') : t('可编辑');
-    status.title = locked || saved ? '' : draft?.error || (draft?.upToDate ? t('仅保存在此浏览器，未修改原文件。') : '');
+    status.title = locked ? '' : saved && name ? t('已保存到 {0}', name) : draft?.error || (draft?.upToDate && this.session?.dirty ? t('仅保存在此浏览器，未修改原文件。') : '');
     button('file-save-pptx').disabled = locked || !this.session || this.busy;
     button('file-new').disabled = locked || this.busy;
     button('file-open').disabled = this.busy;

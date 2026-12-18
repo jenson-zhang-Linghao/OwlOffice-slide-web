@@ -1,23 +1,29 @@
 import { decodeImage } from '../image';
 import type { Fill, Frame, ImageFill, LineEnd, Shape, SlideObject, TextBody } from '../model';
 import { binaryView } from './compound-file';
-import { readLegacyGeometry } from './ppt-geometry';
+import { complexProperties, readArray, readLegacyGeometry } from './ppt-geometry';
 import { field, masterToPx, RecordType, recordAt, records, type PptRecord } from './ppt-records';
+import { externalId, type chartReader } from './ppt-chart';
+import { readTableGroup } from './ppt-table';
+import { maskedSource } from './ppt-picture';
+import { readLayout, shapeTextTags, tagData } from './ppt-text-tags';
 import { legacyText, paragraphsOf, type LegacyText, type TextContext } from './ppt-text';
 
-const Property = {
-  rotation: 4, textLeft: 0x81, textTop: 0x82, textRight: 0x83, textBottom: 0x84, textWrap: 0x85,
-  textAnchor: 0x87, cropTop: 0x100, cropBottom: 0x101, cropLeft: 0x102, cropRight: 0x103, image: 0x104,
+export const Property = {
+  groupFlags: 0x3bf, rotation: 4, textLeft: 0x81, textTop: 0x82, textRight: 0x83, textBottom: 0x84, textWrap: 0x85,
+  textAnchor: 0x87, textFlow: 0x88, cropTop: 0x100, cropBottom: 0x101, cropLeft: 0x102, cropRight: 0x103, image: 0x104,
   geoLeft: 0x140, geoTop: 0x141, geoRight: 0x142, geoBottom: 0x143,
   adjust1: 0x147, adjust2: 0x148, adjust3: 0x149,
   fillType: 0x180, fillColor: 0x181, fillOpacity: 0x182, fillBackColor: 0x183, fillBackOpacity: 0x184,
-  fillImage: 0x186, gradientAngle: 0x18b, fillFlags: 0x1bf, lineColor: 0x1c0, lineOpacity: 0x1c1,
+  fillImage: 0x186, gradientAngle: 0x18b, gradientFocus: 0x18c, fillShadeColors: 0x197, fillFlags: 0x1bf, lineColor: 0x1c0, lineOpacity: 0x1c1,
   lineWidth: 0x1cb, lineDash: 0x1ce, startArrow: 0x1d0, endArrow: 0x1d1, startWidth: 0x1d2, startLength: 0x1d3,
   endWidth: 0x1d4, endLength: 0x1d5, lineFlags: 0x1ff, masterShape: 0x301,
 } as const;
 
+export const cropKeys = [Property.cropLeft, Property.cropTop, Property.cropRight, Property.cropBottom] as const;
+
 const ShapeFlag = { patriarch: 4, deleted: 8, ole: 16, flipX: 64, flipY: 128, background: 1024 };
-const geometry = new Map([[0, 'rect'], [1, 'rect'], [2, 'roundRect'], [3, 'ellipse'], [4, 'diamond'],
+export const geometry = new Map([[0, 'rect'], [1, 'rect'], [2, 'roundRect'], [3, 'ellipse'], [4, 'diamond'],
   [5, 'triangle'], [6, 'rtTriangle'], [7, 'parallelogram'], [8, 'trapezoid'], [9, 'hexagon'], [10, 'octagon'],
   [11, 'plus'], [12, 'star5'], [13, 'rightArrow'], [15, 'homePlate'], [18, 'star16'], [20, 'line'], [23, 'donut'],
   [32, 'straightConnector1'], [33, 'bentConnector2'],
@@ -73,7 +79,19 @@ interface ShapeData {
   isPlaceholder: boolean;
 }
 
-function shapeData(parent: PptRecord): ShapeData {
+function layerState(shape: ShapeData) {
+  const tag = tagData(shape.children.find(r => r.type === RecordType.ClientData), 'OWLOFFICE_LAYER_1');
+  const state: Pick<SlideObject, 'hidden' | 'locked' | 'layerName'> = {};
+  const flags = shape.properties.get(Property.groupFlags) ?? 0;
+  if ((flags & 0x20002) === 0x20002) state.hidden = true;
+  if (tag && tag.bytes.length <= 1025) {
+    if (tag.bytes[0] === 1) state.locked = true;
+    if (tag.bytes.length > 1) state.layerName = new TextDecoder().decode(tag.bytes.subarray(1));
+  }
+  return state;
+}
+
+export function shapeData(parent: PptRecord): ShapeData {
   const children = records(parent);
   const shape = children.find((child) => child.type === RecordType.Shape);
   const propertyTable = children.find((child) => child.type === RecordType.ShapeProperties);
@@ -132,18 +150,28 @@ export class LegacyImages {
     this.defaults = options(entries.find((atom) => atom.type === RecordType.ShapeProperties));
   }
 
+  imageUid(index: number) {
+    return this.entries[index - 1]?.bytes.subarray(2, 18);
+  }
+
   get(index: number) {
     if (!this.cached.has(index)) this.cached.set(index, this.read(index));
     return this.cached.get(index)!;
   }
 
-  private async read(index: number) {
+  // Inspect the stored record without decoding or allocating a bitmap.
+  blip(index: number) {
     const entry = this.entries[index - 1];
     if (entry?.type !== RecordType.BlipStoreEntry || entry.bytes.length < 36) return;
     const position = 36 + entry.bytes[33];
+    if (position > entry.bytes.length) return;
+    return position < entry.bytes.length ? recordAt(entry.bytes, position)
+      : this.pictureStream && recordAt(this.pictureStream, field(entry, 28)!);
+  }
+
+  private async read(index: number) {
     try {
-      const blip = position < entry.bytes.length ? recordAt(entry.bytes, position)
-        : this.pictureStream && recordAt(this.pictureStream, field(entry, 28)!);
+      const blip = this.blip(index);
       if (!blip) return;
       if (blip.type === 0xf01a || blip.type === 0xf01b) {
         const { readMetafileBlip } = await import('../metafile');
@@ -162,6 +190,7 @@ export class LegacyImages {
 export interface DrawingContext extends TextContext {
   onApproximation: () => void;
   images: LegacyImages;
+  readChart?: ReturnType<typeof chartReader>;
   outlines: LegacyText[];
   matchedOutlines: Set<number>;
   master: ReturnType<typeof masterShapes>;
@@ -174,31 +203,56 @@ function flagged(local: number | undefined, fallback: number | undefined, global
   return entry === undefined ? defaultValue : Boolean(entry & mask);
 }
 
+export const imageIndices = new WeakMap<HTMLImageElement, number>();
+
 async function imageFill(index: number, images: LegacyImages, property: (key: number) => number | undefined): Promise<ImageFill | undefined> {
   const image = await images.get(index);
   if (!image) return;
+  imageIndices.set(image, index);
   const crop = (key: number) => signed(property(key) ?? 0) / 65536;
   return { kind: 'image', image, crop: [crop(Property.cropLeft), crop(Property.cropTop), crop(Property.cropRight), crop(Property.cropBottom)],
     inset: [0, 0, 0, 0] };
 }
 
-function getText(data: ShapeData, ctx: DrawingContext) {
+export function getText(data: ShapeData, ctx: Pick<DrawingContext, 'outlines' | 'matchedOutlines' | 'onUnsupported'>) {
   const textbox = records(data.children.find((child) => child.type === RecordType.ClientTextbox));
   const outline = field(textbox.find((record) => record.type === RecordType.OutlineTextRef), 0);
-  if (outline === undefined) return legacyText(textbox);
-  const text = ctx.outlines[outline];
-  if (text) ctx.matchedOutlines.add(outline);
-  else ctx.onUnsupported();
-  return text;
+  const tags = shapeTextTags(data.children.find(item => item.type === RecordType.ClientData));
+  const text = outline === undefined ? legacyText(textbox) : ctx.outlines[outline];
+  if (!text) { ctx.onUnsupported(); return; }
+  if (outline !== undefined) ctx.matchedOutlines.add(outline);
+  return { ...text, extra: tags.extra, style9: text.style9 ?? tags.style9,
+    layout: readLayout(tags.layoutData, text.value, text.style) };
+}
+
+export function textDirection(flow?: number): TextBody['direction'] {
+  return flow === 1 ? 'eaVert' : flow === 2 ? 'vert270' : flow === 3 || flow === 5 ? 'vert' : undefined;
 }
 
 function readTextBody(source: LegacyText | undefined, property: (key: number) => number | undefined, ctx: DrawingContext): TextBody | undefined {
-  if (!source?.value) return;
+  if (!source?.value && !source?.style) return;
   const inset = (key: number, defaultValue: number) => property(key) === undefined ? defaultValue : signed(property(key)!) / 9525;
   const anchor = property(Property.textAnchor) ?? 0;
-  return { paragraphs: paragraphsOf(source, ctx), wrap: property(Property.textWrap) !== 2,
+  return { ...source.layout?.body, direction: textDirection(property(Property.textFlow)),
+    paragraphs: paragraphsOf(source, ctx), wrap: property(Property.textWrap) !== 2,
     anchor: anchor === 1 || anchor === 4 ? 'ctr' : anchor === 2 || anchor === 5 ? 'b' : 't',
     padding: [inset(Property.textTop, 4.8), inset(Property.textRight, 9.6), inset(Property.textBottom, 4.8), inset(Property.textLeft, 9.6)] };
+}
+
+export function gradientStops(data: ShapeData, fallback: ShapeData | undefined, colors: string[], front: number, back: number) {
+  const stops = readArray(complexProperties(data.propertyTable).get(Property.fillShadeColors) ??
+    complexProperties(fallback?.propertyTable).get(Property.fillShadeColors), [8]);
+  if (!stops || stops.count < 2) return;
+  const result: { offset: number; color: string }[] = [];
+  for (let i = 0; i < stops.count; i++) {
+    const at = 6 + i * 8;
+    const offset = stops.view.getUint32(at + 4, true) / 65536;
+    if (offset > 1 || offset < (result.at(-1)?.offset ?? 0)) return;
+    const color = shapeColor(stops.view.getUint32(at, true), colors, front + (back - front) * offset);
+    if (!color) return;
+    result.push({ offset, color });
+  }
+  return result;
 }
 
 async function readFill(data: ShapeData, fallback: ShapeData | undefined, property: (key: number) => number | undefined,
@@ -210,13 +264,16 @@ async function readFill(data: ShapeData, fallback: ShapeData | undefined, proper
   const image = property(Property.fillImage);
   if (type === 3 && image) {
     const fill = await imageFill(image, ctx.images, property);
-    if (fill) return fill;
+    if (fill) return { ...fill, opacity: alpha(property(Property.fillOpacity) ?? 65536) };
   }
   const color = shapeColor(property(Property.fillColor), ctx.colors, alpha(property(Property.fillOpacity) ?? 65536)) ?? ctx.colors[4];
   if ((type === 4 || type === 7) && color) {
     const back = shapeColor(property(Property.fillBackColor), ctx.colors, alpha(property(Property.fillBackOpacity) ?? 65536));
-    if (back) return { kind: 'linear', angle: -signed(property(Property.gradientAngle) ?? 0) * Math.PI / (65536 * 180),
-      scaled: type === 7, stops: [{ offset: 0, color: back }, { offset: 1, color }] };
+    const stops = gradientStops(data, fallback, ctx.colors, alpha(property(Property.fillOpacity) ?? 65536),
+      alpha(property(Property.fillBackOpacity) ?? 65536));
+    const angle = signed(property(Property.gradientAngle) ?? 0) / 65536;
+    if (stops || back) return { kind: 'linear', angle: ((90 - angle) % 360 + 360) % 360 * Math.PI / 180,
+      scaled: type === 7, stops: stops ?? [{ offset: 0, color: angle ? color : back! }, { offset: 1, color: angle ? back! : color }] };
   }
   if (type !== 0) ctx.onUnsupported();
   if (color) return { kind: 'solid', color };
@@ -255,6 +312,7 @@ function connectorAdjustments(type: string | undefined, property: (key: number) 
 
 export async function drawLegacyPage(entries: PptRecord[], ctx: DrawingContext, decorations = false, depth = 0) {
   const objects: SlideObject[] = [];
+  const origin = (entry: PptRecord) => decorations ? undefined : { path: String(entry.bytes.byteOffset) };
   let background: Fill | undefined;
   if (depth > 64) { ctx.onUnsupported(); return { objects, background }; }
   for (const entry of entries) {
@@ -270,7 +328,11 @@ export async function drawLegacyPage(entries: PptRecord[], ctx: DrawingContext, 
         const bounds = group.children.find((child) => child.type === RecordType.GroupBounds);
         const placement = frame(group, undefined, (id) => group.properties.get(id));
         if (bounds?.bytes.length === 16 && placement) {
-          objects.push({ kind: 'group', frame: placement, childFrame: rect(bounds, false), children: drawing.objects });
+          const object = { origin: origin(entry), kind: 'group' as const, frame: placement, childFrame: rect(bounds, false),
+            ungroupable: drawing.objects.length === groupChildren.length, children: drawing.objects };
+          const tertiary = group.children.find(child => child.type === RecordType.TertiaryProperties);
+          const table = object.ungroupable && tertiary && readTableGroup(object, tertiary);
+          objects.push({ ...(table || object), ...layerState(group) });
         } else ctx.onUnsupported();
       }
       continue;
@@ -278,7 +340,6 @@ export async function drawLegacyPage(entries: PptRecord[], ctx: DrawingContext, 
     if (entry.type !== RecordType.ShapeContainer) continue;
     const data = shapeData(entry);
     if (data.flags & ShapeFlag.deleted || (decorations && data.isPlaceholder)) continue;
-    if (data.flags & ShapeFlag.ole) { ctx.onUnsupported(); continue; }
     const reference = data.properties.get(Property.masterShape);
     const master = reference === undefined ? undefined : ctx.master.get(reference);
     const property = (id: number) => data.properties.get(id) ?? master?.properties.get(id) ?? ctx.images.defaults.get(id);
@@ -286,14 +347,35 @@ export async function drawLegacyPage(entries: PptRecord[], ctx: DrawingContext, 
       background = await readFill(data, master, property, ctx);
       continue;
     }
+    if (data.flags & ShapeFlag.ole) {
+      const placement = frame(data, master, property);
+      const id = externalId(data.children);
+      const chart = id && placement && await ctx.readChart?.(id, placement);
+      if (chart) {
+        objects.push({ ...chart, ...layerState(data), origin: origin(entry) });
+        continue;
+      }
+      const preview = property(Property.image);
+      const fill = preview && await imageFill(preview, ctx.images, property);
+      if (fill && placement) {
+        objects.push({ kind: 'picture', frame: placement, fill,
+          origin: decorations ? undefined : { path: String(entry.bytes.byteOffset), readOnly: true, noGroup: true } });
+        ctx.onApproximation();
+      } else ctx.onUnsupported();
+      continue;
+    }
     const source = getText(data, ctx);
     const placement = frame(data, master, property);
     if (!placement) { if (source?.value || data.flags & 512) ctx.onUnsupported(); continue; }
     if (!decorations && !ctx.title && (source?.kind === 0 || source?.kind === 6)) ctx.title = source.value.trim();
-    const picture = property(Property.image);
+    const masked = source?.value ? undefined : maskedSource(data.children.find(c => c.type === RecordType.ClientData),
+      property(Property.fillImage), id => ctx.images.imageUid(id));
+    const picture = masked ?? property(Property.image);
     if (picture) {
       const fill = await imageFill(picture, ctx.images, property);
-      if (fill) objects.push({ kind: 'picture', frame: placement, fill });
+      const preset = geometry.get(data.type);
+      if (fill) objects.push({ ...layerState(data), origin: origin(entry), kind: 'picture', frame: placement, fill,
+        geometry: preset && preset !== 'rect' ? preset : undefined });
       else ctx.onUnsupported();
       continue;
     }
@@ -306,7 +388,7 @@ export async function drawLegacyPage(entries: PptRecord[], ctx: DrawingContext, 
     const canDraw = outline && !outline.recovered ? Boolean(paths?.length) : Boolean(preset);
     if (!canDraw && !text) continue;
     const fill = canDraw ? await readFill(data, master, property, ctx) : undefined;
-    objects.push({ kind: 'shape', frame: placement, geometry: preset ?? 'rect', fill, paths,
+    objects.push({ ...layerState(data), origin: origin(entry), editableText: !decorations, kind: 'shape', frame: placement, geometry: preset ?? 'rect', fill, paths,
       adjustments: outline?.recovered && (preset === 'frame' || preset?.startsWith('star'))
         ? { adj: property(Property.adjust1)! } : connectorAdjustments(preset, property),
       stroke: canDraw ? stroke(data, master, property, ctx) : undefined, text });

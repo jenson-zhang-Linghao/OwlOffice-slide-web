@@ -95,6 +95,13 @@ export async function readChart(element: Element, frame: Frame, pack: PptxPackag
   onUnsupported: () => void): Promise<Chart | undefined> {
   const relationship = (await pack.relationships(part)).get(relationshipId(element) ?? '');
   const root = relationship?.type === 'chart' ? await pack.xml(relationship.target) : undefined;
+  const external = child(root, 'externalData');
+  const workbook = external && relationship && (await pack.relationships(relationship.target)).get(relationshipId(external) ?? '');
+  return readChartRoot(root, frame, theme, onUnsupported, workbook);
+}
+
+export function readChartRoot(root: Element | undefined, frame: Frame, theme: Theme,
+  onUnsupported: () => void, workbook?: { type: string; target: string }): Chart | undefined {
   const chart = child(root, 'chart');
   const plot = child(chart, 'plotArea');
   const plots = Array.from(plot?.children ?? []).filter((item) => item.localName.endsWith('Chart'));
@@ -131,7 +138,6 @@ export async function readChart(element: Element, frame: Frame, pack: PptxPackag
   const gaps = val(chart, 'dispBlanksAs');
   const background = child(root, 'spPr');
   const external = child(root, 'externalData');
-  const workbook = external && relationship && (await pack.relationships(relationship.target)).get(relationshipId(external) ?? '');
   const unsupported = complex || child(root, 'pivotSource') || child(plot, 'dateAx') ||
     ['multiLvlStrRef', 'trendline', 'errBars', 'logBase', 'dTable', 'upDownBars'].some(name => plot?.getElementsByTagNameNS('*', name).length) ||
     seriesNodes.some(node => child(child(node, 'cat'), 'numRef') || child(child(node, 'cat'), 'numLit'));

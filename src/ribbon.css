@@ -498,6 +498,7 @@
 #chart-sheet input { width: 100%; min-width: 105px; height: 34px; padding: 4px 9px; border: none; color: inherit; background: transparent; }
 #chart-sheet td:first-child input, #chart-sheet tr:first-child input { padding-right: 24px; }
 #chart-sheet input[inputmode=decimal] { text-align: right; font-variant-numeric: tabular-nums; }
+#chart-sheet input[readonly] { color: #536170; background: #e9edf1; cursor: default; }
 #chart-sheet input:focus { outline: 2px solid #2b67b1; outline-offset: -2px; background: #fff; }
 #chart-sheet td button { position: absolute; right: 3px; top: 7px; border: none; color: #627998; background: transparent; padding: 0; width: 20px; font-size: 15px; }
 #chart-sheet td button:hover:not(:disabled) { background: #ffdfd9; color: #ae2918; }

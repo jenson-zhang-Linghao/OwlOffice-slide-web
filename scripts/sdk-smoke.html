@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>OwlOffice Slide SDK save checks</title>
+<style>body{font:16px system-ui}#editor{height:720px}pre{white-space:pre-wrap}</style>
+<pre id="result">Running save checks…</pre>
+<div id="editor"></div>
+<script type="module">
+  // Run after build:lib. Use the public SDK, with clicks inside its iframe for editing.
+  const output = document.querySelector('#result');
+  const host = document.querySelector('#editor');
+  const control = id => host.querySelector('iframe').contentDocument.getElementById(id);
+  const assert = (value, message) => { if (!value) throw Error(message); };
+  function deferred() {
+    let resolve;
+    const promise = new Promise(done => { resolve = done; });
+    return { promise, resolve };
+  }
+  async function rejects(action, message) {
+    try { await action(); } catch { return; }
+    throw Error(message);
+  }
+
+  async function check() {
+    const { createSlideEditor, createSlideViewer } = await import('../dist-lib/index.js');
+    const uploads = [];
+    let fail = false, started, release;
+    const editor = createSlideEditor(host, {
+      async onSave(file) {
+        uploads.push(file);
+        if (fail) throw Error('Simulated host error');
+        started?.resolve();
+        if (release) await release.promise;
+      },
+    });
+    for (const format of ['ppt', 'pptx']) {
+      const input = await (await fetch('/forma.' + format)).arrayBuffer();
+      await editor.open(input, format === 'ppt' ? 'demo.pptx' : 'demo.ppt');
+      editor.setLocale(format === 'ppt' ? 'en' : 'zh-CN');
+      assert(editor.format === format && !editor.isBrowsing && editor.slideCount === 5, 'File detection');
+      editor.setBrowseMode(true);
+      assert(editor.isBrowsing && control('save').disabled, 'Temporary browsing');
+      editor.setBrowseMode(false);
+      control('add-slide').click();
+      assert(editor.dirty && editor.slideCount === 6, 'First edit');
+      const file = await editor.exportFile();
+      const mime = format === 'ppt' ? 'application/vnd.ms-powerpoint'
+        : 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+      assert(file.name.endsWith('.' + format) && file.type === mime && editor.dirty, 'Export metadata and state');
+      fail = true;
+      await rejects(() => editor.save(), 'Host failure must reject');
+      assert(editor.dirty, 'Host failure lost unsaved changes');
+      fail = false;
+      started = deferred();
+      release = deferred();
+      const first = editor.save();
+      await Promise.race([started.promise, first.then(() => { throw Error('Missing save callback'); })]);
+      await rejects(() => editor.save(), 'Concurrent save');
+      await rejects(() => editor.open(input), 'Changed file while saving');
+      control('add-slide').click();
+      assert(editor.slideCount === 7, 'Edit during save');
+      release.resolve();
+      assert(await first && editor.dirty, 'Newer edits marked as saved');
+      const snapshot = uploads.at(-1);
+      assert(snapshot.name.endsWith('.' + format) && snapshot.type === mime, 'Save callback file');
+      started = release = undefined;
+      assert(await editor.save() && !editor.dirty, 'Retry');
+      const latest = uploads.at(-1);
+      await editor.open(snapshot);
+      assert(editor.slideCount === 6, 'Wrong save snapshot');
+      await editor.open(latest);
+      assert(editor.slideCount === 7 && editor.format === format, 'Wrong latest file');
+    }
+    editor.destroy();
+    assert(!host.children.length, 'Unmount');
+    const viewer = createSlideViewer(host);
+    await viewer.open(uploads[0]);
+    viewer.setBrowseMode(false);
+    assert(viewer.isBrowsing && control('exit-browse').hidden && control('save').disabled, 'Read-only lock');
+    viewer.destroy();
+  }
+
+  try {
+    await check();
+    output.textContent = 'PASS · PPT and PPTX save, export, retry, snapshots and read-only viewer';
+  } catch (error) {
+    output.textContent = 'FAIL · ' + error.stack;
+    throw error;
+  }
+</script>
+</html>

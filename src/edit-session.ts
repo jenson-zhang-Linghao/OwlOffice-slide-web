@@ -38,6 +38,10 @@ export function objectText(shape: Shape) {
 }
 
 export function editableObject(slide: EditableSlide, shape: SlideObject) {
+  return !shape.hidden && !shape.locked && manageableObject(slide, shape);
+}
+
+export function manageableObject(slide: EditableSlide, shape: SlideObject) {
   return shape.origin ? !shape.origin.readOnly : !slide.source?.original.objects.includes(shape);
 }
 

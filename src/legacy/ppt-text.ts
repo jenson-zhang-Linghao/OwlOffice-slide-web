@@ -1,3 +1,5 @@
+import { numberParagraphs } from '../lists';
+import { readExtras, type readLayout, readNumberStyles } from './ppt-text-tags';
 import { t } from '../i18n';
 import type { Paragraph, TextRun, TextStyle } from '../model';
 import { binaryView } from './compound-file';
@@ -7,6 +9,9 @@ export interface LegacyText {
   kind: number;
   value: string;
   style?: Uint8Array;
+  style9?: Uint8Array;
+  extra?: Uint8Array;
+  layout?: ReturnType<typeof readLayout>;
 }
 
 interface ParagraphRules {
@@ -107,11 +112,12 @@ function paragraphRules(cursor: Cursor, ctx: TextContext): ParagraphRules {
   return rules;
 }
 
-function characterRules(cursor: Cursor, ctx: TextContext): Partial<TextStyle> {
+function characterRules(cursor: Cursor, ctx: TextContext, group?: (index: number) => void): Partial<TextStyle> {
   const mask = cursor.u32();
   const rules: Partial<TextStyle> = {};
   if (mask & 0x3eb7) {
     const flags = cursor.u16();
+    group?.((flags >>> 10) & 15);
     if (mask & 1) rules.bold = Boolean(flags & 1);
     if (mask & 2) rules.italic = Boolean(flags & 2);
     if (mask & 4) rules.underline = Boolean(flags & 4);
@@ -157,7 +163,8 @@ interface FormatRun<T> { end: number; rules: T }
 
 function styleRuns(text: LegacyText, ctx: TextContext) {
   const paragraphs: FormatRun<ParagraphRules & { level: number }>[] = [];
-  const characters: FormatRun<Partial<TextStyle>>[] = [];
+  const characters: (FormatRun<Partial<TextStyle>> & { group: number; restart?: boolean })[] = [];
+  let group = -1, previous = -1;
   if (!text.style?.length) return { paragraphs, characters };
   try {
     const cursor = new Cursor(text.style);
@@ -176,12 +183,23 @@ function styleRuns(text: LegacyText, ctx: TextContext) {
       const count = cursor.u32();
       if (!count || count > length - end) throw new RangeError(t('PPT 文字运行长度无效。'));
       end += count;
-      characters.push({ end, rules: characterRules(cursor, ctx) });
+      let index = 0;
+      const rules = characterRules(cursor, ctx, n => index = n);
+      if (index !== previous) {
+        // Each change selects the next style entry with this four-bit index.
+        group = Math.floor((group + 16 - index) / 16) * 16 + index;
+        previous = index;
+      }
+      characters.push({ end, rules, group });
     }
   } catch (error) {
     if (!(error instanceof RangeError)) throw error;
     ctx.onUnsupported();
   }
+  readExtras(text.extra, text.value, text.style, characters);
+  text.layout?.runs.forEach((style, index) => {
+    if (characters[index]) Object.assign(characters[index].rules, style);
+  });
   return { paragraphs, characters };
 }
 
@@ -193,7 +211,8 @@ export function paragraphsOf(text: LegacyText, ctx: TextContext): Paragraph[] {
   let position = 0;
   let pIndex = 0;
   let cIndex = 0;
-  return text.value.split('\r').map((line) => {
+  const numbering = readNumberStyles(text.style9);
+  const result = text.value.split('\r').map((line): Paragraph => {
     while (paragraphs[pIndex] && paragraphs[pIndex].end <= position) pIndex++;
     const local = paragraphs[pIndex]?.rules;
     const level = local?.level ?? 0;
@@ -202,6 +221,11 @@ export function paragraphsOf(text: LegacyText, ctx: TextContext): Paragraph[] {
     const rules = { ...master?.paragraph, ...local };
     const runs: TextRun[] = [];
     const end = position + line.length;
+    while (characters[cIndex] && characters[cIndex].end <= position) cIndex++;
+    const first = characters[cIndex];
+    const scheme = numbering[first?.group ?? 0];
+    // Empty table cells still carry formatting on the paragraph mark.
+    if (!line.length) Object.assign(style, characters[cIndex]?.rules);
     while (position < end) {
       while (characters[cIndex] && characters[cIndex].end <= position) cIndex++;
       const stop = Math.min(end, characters[cIndex]?.end ?? end);
@@ -217,8 +241,11 @@ export function paragraphsOf(text: LegacyText, ctx: TextContext): Paragraph[] {
     const bullet = rules.bullet ? { text: rules.bulletChar || '•', style: { ...(runs[0]?.style ?? style),
       font: rules.bulletFont ?? runs[0]?.style.font ?? style.font,
       color: rules.bulletColor ?? runs[0]?.style.color ?? style.color } } : undefined;
-    return { runs, style, bullet, lineSpacing, before: spacing(rules.before), after: spacing(rules.after),
+    const list: Paragraph['list'] = scheme && rules.bullet !== false
+      ? { ...scheme, restart: first?.restart } : bullet ? { kind: 'bullet', char: bullet.text } : undefined;
+    return { runs, style, bullet, list, level, markerStyle: bullet && { font: bullet.style.font, color: bullet.style.color }, lineSpacing, before: spacing(rules.before), after: spacing(rules.after),
       align: rules.align ?? 'left', indent, rightIndent: 0,
       firstLineIndent: rules.indent === undefined ? 0 : rules.indent - indent };
   });
+  return numbering.length ? numberParagraphs(result) : result;
 }

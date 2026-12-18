@@ -17,6 +17,11 @@
 .auto-save, .export-options { justify-content: space-between; flex-wrap: wrap; margin: 12px 0; }
 .auto-save, .export-options label, #draft-state { font-size: 12px; }
 #file-menu input[type=checkbox] { margin: 0; accent-color: #2b579a; }
+#save-location { display: flex; align-items: center; gap: 8px; margin-top: 10px; padding: 9px 10px; background: #f2f6fc; border-radius: 5px; font-size: 12px; }
+#save-location > div { flex: 1; min-width: 0; }
+#save-detail { display: block; margin-top: 3px; color: #526881; overflow-wrap: anywhere; }
+#file-menu #save-elsewhere { border: 1px solid #b8c8dc; background: white; }
+#file-menu #save-elsewhere:hover { background: #eaf2fe; }
 #save-as { border-block: 1px solid #e0e7ef; padding: 12px 0; }
 #save-as label { font-weight: 600; margin-bottom: 8px; }
 #save-as div { display: flex; align-items: center; gap: 6px; color: #546a87; }
@@ -42,11 +47,10 @@
   #file-button { padding-inline: 7px; margin-right: 2px; }
 }
 
-#save-feedback { display: none; }
-@media (max-width: 800px) {
-  #save-feedback {
-    display: block; position: absolute; z-index: 3; bottom: 12px; left: 50%;
-    transform: translateX(-50%); background: #20497f; color: white; border-radius: 5px;
-    font-size: 12px; padding: 7px 14px; pointer-events: none; white-space: nowrap;
-  }
+#save-feedback {
+  position: absolute; z-index: 3; bottom: 12px; left: 50%; max-width: 90%;
+  transform: translateX(-50%); background: #20497f; color: white; border-radius: 5px;
+  font-size: 12px; padding: 7px 14px; pointer-events: none; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis;
 }
+.stage:fullscreen #save-feedback { display: none; }

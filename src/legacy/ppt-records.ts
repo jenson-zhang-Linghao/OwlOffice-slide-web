@@ -6,15 +6,23 @@ export const RecordType = {
   Document: 0x03e8, DocumentAtom: 0x03e9, Slide: 0x03ee, SlideAtom: 0x03ef,
   Notes: 0x03f0, SlideShowInfo: 0x03f9,
   Environment: 0x03f2, SlidePersist: 0x03f3, MainMaster: 0x03f8,
+  ExternalList: 0x0409, ExternalSeed: 0x040a, ExternalRef: 0x0bc1,
+  Hyperlink: 0x0fd7, HyperlinkAtom: 0x0fd3, TextRange: 0x0fdf, Interactive: 0x0ff2, InteractiveAtom: 0x0ff3,
+  AnimationInfo: 0x1014, AnimationInfoAtom: 0x0ff1, VisualShape: 0x2afb, AnimationHash: 0x2b00,
+  BuildList: 0x2b02, Build: 0x2b03, ChartBuild: 0x2b04, DiagramBuild: 0x2b06, ParaBuild: 0x2b08,
+  TimeNode: 0xf144, SubEffect: 0xf145,
+  OleObject: 0x0fc3, OleEmbed: 0x0fcc, OleEmbedAtom: 0x0fcd, OleStorage: 0x1011,
   DrawingGroup: 0x040b, Drawing: 0x040c, Placeholder: 0x0bc3,
   FontCollection: 0x07d5, ColorScheme: 0x07f0,
+  DocInfo: 0x07d0, ProgTags: 0x1388, BinaryTag: 0x138a, TagData: 0x138b, CString: 0x0fba,
+  Style9: 0x0fac, OutlineStyles9: 0x0fae, OutlineHeader9: 0x0faf,
   OutlineTextRef: 0x0f9e, TextHeader: 0x0f9f, TextChars: 0x0fa0,
   StyleText: 0x0fa1, TextMasterStyle: 0x0fa3, TextBytes: 0x0fa8, FontEntity: 0x0fb7,
   SlideList: 0x0ff0, UserEdit: 0x0ff5, CurrentUser: 0x0ff6, PersistDirectory: 0x1772,
   DrawingGroupContainer: 0xf000, BlipStore: 0xf001, DrawingContainer: 0xf002,
   ShapeGroup: 0xf003, ShapeContainer: 0xf004, BlipStoreEntry: 0xf007,
   GroupBounds: 0xf009, Shape: 0xf00a, ShapeProperties: 0xf00b, ClientTextbox: 0xf00d,
-  ChildAnchor: 0xf00f, ClientAnchor: 0xf010, ClientData: 0xf011,
+  ChildAnchor: 0xf00f, ClientAnchor: 0xf010, ClientData: 0xf011, TertiaryProperties: 0xf122,
 } as const;
 
 export interface PptRecord {
@@ -54,8 +62,20 @@ export function field(record: PptRecord | undefined, offset: number) {
 export const masterToPx = (value: number) => value / 6;
 export const utf16 = new TextDecoder('utf-16le', { ignoreBOM: true });
 
+// PowerPoint for Mac can declare 28 bytes but write only 24 for an
+// anonymous user. Accept only the complete fixed fields and release version.
+export function currentUserStream(current: Uint8Array) {
+  if (current.length !== 32) return current;
+  const view = binaryView(current);
+  if (view.getUint16(2, true) !== RecordType.CurrentUser || view.getUint32(4, true) !== 28 ||
+    view.getUint32(8, true) !== 20 || view.getUint16(20, true) !== 0 || view.getUint32(28, true) !== 8) return current;
+  const fixed = current.slice();
+  binaryView(fixed).setUint32(4, 24, true);
+  return fixed;
+}
+
 export function liveDocument(data: Uint8Array, current: Uint8Array) {
-  const user = recordAt(current, 0);
+  const user = recordAt(currentUserStream(current), 0);
   if (user.type !== RecordType.CurrentUser || user.bytes.length < 12) throw new Error(t('PPT 缺少有效的当前编辑记录。'));
   const token = field(user, 4);
   if (token === 0xf3d1c4df) throw new Error(t('暂不支持受密码保护的 PPT 文件。'));
@@ -97,5 +117,5 @@ export function liveDocument(data: Uint8Array, current: Uint8Array) {
   };
   const document = lookup(documentId);
   if (document?.type !== RecordType.Document) throw new Error(t('PPT 缺少演示文稿记录。'));
-  return { document, lookup };
+  return { document, lookup, documentId: documentId!, offsets, newest };
 }

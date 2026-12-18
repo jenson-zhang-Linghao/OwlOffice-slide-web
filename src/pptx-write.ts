@@ -805,6 +805,23 @@ function applySlide(root: Element, slide: EditableSlide, ns: Namespaces, drawing
   const orderChildren = (parent: Element, items: SlideObject[]) => {
     const desired = Array.from(new Set(items.filter(object => !decorations.has(object)).map(object => {
       const node = writeObject(object);
+      const info = child(node.firstElementChild ?? undefined, 'cNvPr');
+      if (info && !object.origin?.readOnly) {
+        if (object.hidden) info.setAttribute('hidden', '1');
+        else if (object.hidden === false) info.removeAttribute('hidden');
+        if (object.layerName) info.setAttribute('name', object.layerName);
+        if (object.locked !== undefined || object.layerName) {
+          const uri = 'urn:owloffice:slide:layer';
+          const list = child(info, 'extLst');
+          const old = children(list, 'ext').find(ext => attr(ext, 'uri') === uri);
+          old?.remove();
+          if (object.locked || object.layerName) {
+            const extensions = list ?? info.appendChild(element(info, ns.a, 'a:extLst'));
+            const ext = extensions.appendChild(element(info, ns.a, 'a:ext', { uri }));
+            ext.append(element(info, uri, 'owl:layer', { locked: Number(!!object.locked), renamed: Number(!!object.layerName) }));
+          } else if (list && !list.children.length) list.remove();
+        }
+      }
       written.set(object, node);
       return node;
     })));

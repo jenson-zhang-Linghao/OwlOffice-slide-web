@@ -242,6 +242,8 @@ export interface Chart {
   edited?: boolean;
   editRestriction?: string;
   dataLabels?: 'value' | 'category' | 'percent';
+  graphSource?: { storage: Uint8Array; embed: Uint8Array };
+  excelSource?: { storage: Uint8Array; embed: Uint8Array; locked: boolean[][] };
   sourceData?: { workbook: string; series: Element[] };
   frame: Frame;
   type: 'bar' | 'line' | 'pie' | 'doughnut';
@@ -266,6 +268,9 @@ export interface Placeholder { role: string; index: number; inheritedFrame?: Fra
 
 export type SlideObject = (Shape | Picture | Group | Table | Chart) & {
   name?: string;
+  layerName?: string;
+  hidden?: boolean;
+  locked?: boolean;
   placeholder?: Placeholder;
   linkKey?: string;
   origin?: { path: string; readOnly?: boolean; noGroup?: boolean; copyPart?: string };

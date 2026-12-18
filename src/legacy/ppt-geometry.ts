@@ -5,7 +5,7 @@ import type { PptRecord } from './ppt-records';
 const verticesId = 0x145;
 const segmentsId = 0x146;
 const guidesId = 0x156;
-const arrayProperties = new Set([0x145, 0x146, 0x151, 0x152, 0x155, 0x156, 0x157]);
+const arrayProperties = new Set([0x145, 0x146, 0x151, 0x152, 0x155, 0x156, 0x157, 0x197]);
 
 function arrayHeader(bytes: Uint8Array) {
   if (bytes.length < 6) return;
@@ -16,7 +16,7 @@ function arrayHeader(bytes: Uint8Array) {
   if (stride && count <= view.getUint16(2, true)) return { view, count, stride };
 }
 
-function complexProperties(record: PptRecord | undefined) {
+export function complexProperties(record: PptRecord | undefined) {
   const result = new Map<number, Uint8Array>();
   if (!record) return result;
   const view = binaryView(record.bytes);
@@ -37,7 +37,7 @@ function complexProperties(record: PptRecord | undefined) {
   return result;
 }
 
-function readArray(bytes: Uint8Array | undefined, sizes: number[]) {
+export function readArray(bytes: Uint8Array | undefined, sizes: number[]) {
   const header = bytes && arrayHeader(bytes);
   if (!header || !sizes.includes(header.stride) || 6 + header.count * header.stride > header.view.byteLength) return;
   return header;

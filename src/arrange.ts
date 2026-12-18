@@ -1,5 +1,5 @@
 import { t } from './i18n';
-import { editableObject, type EditableSlide } from './edit-session';
+import { editableObject, manageableObject, type EditableSlide } from './edit-session';
 import type { Frame, Group, Point, SlideObject } from './model';
 import { objectWithFrame, rotatePoint, selectionFrame } from './object-resize';
 import { frameCenter, rotationAngle } from './object-rotation';
@@ -30,7 +30,7 @@ function layersOf(slide: EditableSlide, indices: ReadonlySet<number>) {
   const decorations: SlideObject[] = [];
   for (const [index, object] of slide.objects.entries()) {
     const editable = editableObject(slide, object);
-    if (!editable && !object.origin) {
+    if (!manageableObject(slide, object) && !object.origin) {
       decorations.push(object);
       continue;
     }
@@ -70,6 +70,17 @@ export function moveLayers(slide: EditableSlide, indices: ReadonlySet<number>, a
   }
   if (ordered.every((item, index) => item === layers[index])) return;
   return arrangement([...decorations, ...ordered.flatMap((item) => item.objects)], selected.flatMap((item) => item.objects));
+}
+
+// The pane lists foreground first. The document stores background first.
+export function dropLayers(slide: EditableSlide, indices: ReadonlySet<number>, target: number, above: boolean) {
+  const anchor = slide.objects[target];
+  const moving = selectedObjects(slide, indices);
+  if (!anchor || !moving.length || moving.includes(anchor)) return;
+  const members = new Set(moving);
+  const objects = slide.objects.filter(o => !members.has(o));
+  objects.splice(objects.indexOf(anchor) + Number(above), 0, ...moving);
+  if (objects.some((o, i) => o !== slide.objects[i])) return arrangement(objects, moving);
 }
 
 export function canGroup(slide: EditableSlide, indices: ReadonlySet<number>) {

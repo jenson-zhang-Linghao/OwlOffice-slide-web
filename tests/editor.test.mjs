@@ -320,6 +320,81 @@ test('every gallery preset has a native DrawingML renderer', () => {
   for (const preset of Object.keys(shapeNames)) assert.ok(supportedGeometry.has(preset), preset);
 });
 
+test('layer drops preserve relative order and exclude locked, hidden and readonly objects', async () => {
+  const { dropLayers, moveLayers } = await server.ssrLoadModule('/src/arrange.ts');
+  const { selectableIndices } = await server.ssrLoadModule('/src/object-selection.ts');
+  const objects = ['A','B','C','D','E','F'].map(name => ({ ...box(), name }));
+  objects[1].locked = true;
+  objects[2].hidden = true;
+  objects[4].origin = { path: '4', readOnly: true };
+  const page = { ...slide, objects };
+  assert.deepEqual(selectableIndices(page), [0, 3, 5]);
+  const above = dropLayers(page, new Set([3, 2, 1, 0]), 5, true);
+  assert.equal(orderOf(above.objects), 'BCEFAD');
+  assert.deepEqual([...above.selection], [4, 5]);
+  assert.equal(orderOf(dropLayers(page, new Set([5]), 0, false).objects), 'FABCDE');
+  assert.equal(orderOf(moveLayers(page, new Set([0]), 'front').objects), 'BCDEFA');
+  assert.equal(dropLayers(page, new Set([0]), 0, true), undefined);
+  assert.equal(orderOf(page.objects), 'ABCDEF');
+});
+
+test('nested text edits preserve the parent transforms and unrelated children', async () => {
+  const { replaceNested } = await server.ssrLoadModule('/src/group-target.ts');
+  const wrap = obj => ({ kind: 'group', frame: frame(30, 120, .45), childFrame: frame(0, 90),
+    children: [textShape('keep'), obj] });
+  const root = wrap(wrap(textShape('before')));
+  const updated = replaceNested(root, [1, 1], textShape('after'));
+  assert.equal(updated.children[0], root.children[0]);
+  assert.equal(updated.children[1].frame, root.children[1].frame);
+  assert.equal(objectText(updated.children[1].children[1]), 'after');
+  assert.equal(objectText(root.children[1].children[1]), 'before');
+});
+
+test('nested transforms preserve sibling geometry and parent coordinate systems', async () => {
+  const { replaceNested } = await server.ssrLoadModule('/src/group-target.ts');
+  const { rotateFrames, frameCenter } = await server.ssrLoadModule('/src/object-rotation.ts');
+  const { resizeFrames } = await server.ssrLoadModule('/src/object-resize.ts');
+  const wrap = child => ({ kind: 'group', frame: { ...frame(23, 120, .6), flipX: true },
+    childFrame: frame(5, 60), children: [textShape('keep'), child] });
+  const original = textShape('move');
+  const root = wrap(wrap(original));
+  const moved = { ...original.frame, x: original.frame.x + 30, y: original.frame.y - 20 };
+  const resized = resizeFrames(new Map([[0, moved]]), moved, resizeHandles[7], [40, 10], false);
+  const rotated = rotateFrames(resized, frameCenter(resized.get(0)), Math.PI / 2).get(0);
+  const updated = replaceNested(root, [1, 1], objectWithFrame(original, rotated));
+  assert.equal(updated.children[1].children[0], root.children[1].children[0]);
+  assert.equal(updated.children[1].childFrame, root.children[1].childFrame);
+  assert.equal(updated.frame, root.frame);
+  const result = updated.children[1].children[1].frame;
+  assert.equal(result.x, moved.x);
+  assert.equal(result.width, moved.width + 40);
+  assert.equal(result.rotation, Math.PI / 2);
+  assert.equal(replaceNested(root, [5], original), root);
+});
+
+test('PPT layer names, visibility and locks survive reopening and can be cleared', async t => {
+  const { readFile } = await import('node:fs/promises');
+  const { readPptDocument } = await server.ssrLoadModule('/src/legacy/ppt.ts');
+  const { writePresentation } = await server.ssrLoadModule('/src/save.ts');
+  globalThis.Image = class { async decode() {} };
+  t.after(() => { delete globalThis.Image; });
+  let doc = await readPptDocument(Uint8Array.from(await readFile(new URL('../public/forma.ppt', import.meta.url))).buffer);
+  async function roundtrip(obj) {
+    const session = new EditSession(doc.presentation, doc.source);
+    session.replaceSlide(0, { ...session.document.slides[0], objects: [obj] });
+    const blob = await writePresentation(session.document, doc.source);
+    doc = await readPptDocument(await blob.arrayBuffer());
+    return doc.presentation.slides[0].objects[0];
+  }
+  const first = await roundtrip({ ...textShape('Header'), layerName: '标题 A', hidden: true, locked: true });
+  assert.ok(first.hidden && first.locked);
+  assert.equal(first.layerName, '标题 A');
+  const next = await roundtrip({ ...first, hidden: false, locked: false, layerName: 'Title' });
+  assert.ok(!next.hidden && !next.locked);
+  assert.equal(next.layerName, 'Title');
+  assert.equal(objectText(next), 'Header');
+});
+
 const pages = () => Array.from('ABCDE', name => ({ ...slide, name }));
 const orderOf = slides => slides.map(slide => slide.name).join('');
 const textShape = text => editObjectText(box(), { start: 0, end: 0, text });
@@ -992,6 +1067,8 @@ test('batch exports skip hidden slides by default while PNG targets the exact pa
   assert.deepEqual(exportPages({ slides: [{ hidden: true }] }, 0, 'pdf', false), []);
   assert.equal(exportName('计划/一.PPTX'), '计划_一');
   assert.equal(exportName(' .pptx'), '演示文稿');
+  assert.equal(exportName('计划.PPT.pptx  '), '计划');
+  assert.equal(exportName('report.v2.ppt'), 'report.v2');
 });
 
 test('image PDF has valid byte offsets across binary streams and respects slide dimensions', async () => {
@@ -1387,6 +1464,33 @@ test('saving reuses the chosen file only within this presentation and checks ext
   assert.equal(picks, 2);
   await new PptxDestination().write(handle.name, file, picker);
   assert.equal(picks, 3);
+});
+
+test('Save As switches the active file only after a successful write', async () => {
+  const { PptxDestination } = await server.ssrLoadModule('/src/save.ts');
+  const destination = new PptxDestination();
+  const writes = [];
+  const make = async () => new File(['content'], 'test.pptx');
+  const handle = name => ({
+    name, async getFile() { return { size: 20, lastModified: 1 }; },
+    async createWritable() {
+      return { async write() {}, async abort() {}, async close() {
+        if (name === 'full.pptx') throw Error('disk full');
+        writes.push(name);
+      } };
+    },
+  });
+  const save = () => destination.write('test.pptx', make, async () => assert.fail('unexpected picker'));
+  await destination.write('test.pptx', make, async () => handle('first.pptx'));
+  assert.equal(await destination.writeAs('test.pptx', make, async () => {
+    throw new DOMException('cancel', 'AbortError');
+  }), false);
+  await save();
+  await assert.rejects(destination.writeAs('test.pptx', make, async () => handle('full.pptx')), /disk full/);
+  await save();
+  await destination.writeAs('test.pptx', make, async () => handle('other.pptx'));
+  await save();
+  assert.deepEqual(writes, ['first.pptx', 'first.pptx', 'first.pptx', 'other.pptx', 'other.pptx']);
 });
 
 test('cancelling the picker skips serialization and failed writes abort without binding a file', async () => {
@@ -2003,4 +2107,1092 @@ test('switching masters prefers equivalent layouts and falls back to a blank sli
   const next = applyLayout({ objects: [original], layoutPart: 'old' }, fallback);
   assert.equal(objectText(next.objects[0]), 'Keep this text');
   assert.equal(next.objects[0].placeholder, undefined);
+});
+
+test('PowerPoint 97–2003 saves preserve the file type, the original on no-op, and editable content on repeated saves', async t => {
+  const { readFile } = await import('node:fs/promises');
+  const { readPptDocument } = await server.ssrLoadModule('/src/legacy/ppt.ts');
+  const { writePresentation, pptMime } = await server.ssrLoadModule('/src/save.ts');
+  const { presentationFormat } = await server.ssrLoadModule('/src/slide-input.ts');
+  const { CompoundFile } = await server.ssrLoadModule('/src/legacy/compound-file.ts');
+  const { groupObjects, ungroupObjects } = await server.ssrLoadModule('/src/arrange.ts');
+  globalThis.Image = class { async decode() {} };
+  t.after(() => { delete globalThis.Image; });
+  const data = Uint8Array.from(await readFile(new URL('../public/forma.ppt', import.meta.url))).buffer;
+  const { source, presentation } = await readPptDocument(data);
+  const session = new EditSession(presentation, source);
+  const original = await writePresentation(session.document, source);
+  assert.equal(original.type, pptMime);
+  assert.deepEqual(await original.arrayBuffer(), data);
+
+  const [first, second, third] = session.document.slides;
+  const index = first.objects.findIndex(obj => obj.text && objectText(obj).includes('Spaces'));
+  const obj = first.objects[index];
+  const title = '中文与 PPT 🎨\nSecond paragraph';
+  const edited = editObjectText(obj, { start: 0, end: objectText(obj).length, text: title });
+  const formatted = editObjectText(edited, { start: 0, end: 2, run: { bold: true, size: 32, font: 'Test Font', color: '#DD2255' } });
+  const moved = { ...formatted, frame: { ...obj.frame, x: 14, y: 22, rotation: Math.PI / 4, flipX: true } };
+  const box = editObjectText(createTextBox(presentation, first), { start: 0, end: 0, text: '新文本框' });
+  const changed = { ...first, notes: '一\n二', hidden: true,
+    background: { kind: 'solid', color: '#123456' }, objects: first.objects.map(o => o === obj ? moved : o) };
+  const grouped = groupObjects(changed, new Set([0, 1]));
+  const copy = { ...changed, duplicate: true, notes: '副本', objects: grouped.objects };
+  session.apply(0, [changed, { ...second, notes: 'Added notes' }, copy, { name: 'Blank', objects: [box], omitted: 0 }, third]);
+  const saved = await writePresentation(session.document, source);
+  const bytes = await saved.arrayBuffer();
+  assert.equal(saved.type, 'application/vnd.ms-powerpoint');
+  assert.equal(presentationFormat(bytes), 'ppt');
+  assert.deepEqual(new CompoundFile(bytes).read('Pictures'), new CompoundFile(data).read('Pictures'));
+  const reopened = await readPptDocument(bytes);
+  assert.equal(new Set(reopened.source.slides.map(s => s.part)).size, 5);
+  const slides = reopened.presentation.slides;
+  assert.deepEqual(slides.map(s => s.notes), ['一\n二', 'Added notes', '副本', undefined, third.notes]);
+  assert.equal(slides[0].hidden, true);
+  assert.equal(slides[0].background.color, 'rgba(18,52,86,1)');
+  const shape = slides[0].objects[index];
+  assert.equal(objectText(shape), title);
+  assert.equal(shape.editableText, true);
+  assert.equal(shape.frame.x, 14);
+  assert.equal(shape.frame.y, 22);
+  assert.equal(shape.frame.flipX, true);
+  assert.equal(shape.frame.rotation, Math.PI / 4);
+  const style = shape.text.paragraphs[0].runs[0].style;
+  assert.deepEqual([style.size, style.font, style.bold, style.color], [32, 'Test Font', true, 'rgb(221,34,85)']);
+  assert.equal(slides[2].objects[0].kind, 'group');
+  assert.equal(slides[2].objects[0].children.length, 2);
+  assert.ok(ungroupObjects(slides[2], new Set([0])));
+  assert.equal(objectText(slides[3].objects[0]), '新文本框');
+
+  const next = new EditSession(reopened.presentation, reopened.source);
+  next.editNotes(0, '');
+  const final = await writePresentation(next.document, next.source);
+  const again = await readPptDocument(await final.arrayBuffer());
+  assert.equal(again.presentation.slides[0].notes, undefined);
+  assert.equal(objectText(again.presentation.slides[0].objects[index]), title);
+  assert.equal(again.presentation.slides[2].notes, '副本');
+});
+
+test('PPT file picker suggests only the binary extension and rejects .pptx before serialization', async () => {
+  const { PptxDestination, pptMime } = await server.ssrLoadModule('/src/save.ts');
+  const destination = new PptxDestination();
+  await assert.rejects(destination.write('example.PPT', () => assert.fail(), async options => {
+    assert.deepEqual(options.types[0].accept, { [pptMime]: ['.ppt'] });
+    return { name: 'example.pptx' };
+  }), /\.ppt /);
+  assert.equal(destination.name, undefined);
+});
+
+test('CFB rewrites mini streams, regular streams, and a multi-sector DIFAT without touching sibling data', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const { CompoundFile } = await server.ssrLoadModule('/src/legacy/compound-file.ts');
+  const data = Uint8Array.from(await readFile(new URL('../public/forma.ppt', import.meta.url))).buffer;
+  const original = new CompoundFile(data);
+  let file = original;
+  for (const size of [1, 4095, 4096, 16 * 1024 * 1024, 0]) {
+    const payload = new Uint8Array(size).fill(42);
+    file = new CompoundFile(file.replaceStreams(new Map([['Pictures', payload]])));
+    assert.deepEqual(file.read('Pictures'), payload);
+    assert.deepEqual(file.read('Current User'), original.read('Current User'));
+    assert.deepEqual(file.read('PowerPoint Document'), original.read('PowerPoint Document'));
+  }
+});
+
+test('binary PPT tables retain editable cells, spans, sizes, formatting and borders across saves', async t => {
+  const { readFile } = await import('node:fs/promises');
+  const { readPptDocument } = await server.ssrLoadModule('/src/legacy/ppt.ts');
+  const { writePresentation } = await server.ssrLoadModule('/src/save.ts');
+  const { originalTables } = await server.ssrLoadModule('/src/legacy/ppt-table.ts');
+  const { CompoundFile } = await server.ssrLoadModule('/src/legacy/compound-file.ts');
+  const { recordAt } = await server.ssrLoadModule('/src/legacy/ppt-records.ts');
+  globalThis.Image = class { async decode() {} };
+  t.after(() => { delete globalThis.Image; });
+  const source = Uint8Array.from(await readFile(new URL('../public/forma.ppt', import.meta.url))).buffer;
+  let doc = await readPptDocument(source);
+  const save = async table => {
+    const session = new EditSession(doc.presentation, doc.source);
+    session.apply(0, [{ ...session.document.slides[0], objects: [table] }]);
+    const blob = await writePresentation(session.document, session.source);
+    assert.equal(blob.type, 'application/vnd.ms-powerpoint');
+    doc = await readPptDocument(await blob.arrayBuffer());
+    const [saved] = doc.presentation.slides[0].objects;
+    assert.equal(saved.kind, 'table');
+    assert.ok(saved.cells.every(c => c.editableText));
+    return saved;
+  };
+  const put = (table, i, text) => {
+    const shape = cellShape(table, i);
+    return updateCell(table, i, editObjectText(shape, { start: 0, end: objectText(shape).length, text }));
+  };
+  function originalCell(table, index) {
+    const { positions } = originalTables.get(table.grid);
+    const shape = [...positions.keys()].find(s => positions.get(s) === index);
+    const stream = new CompoundFile(doc.source.data).read('PowerPoint Document');
+    return recordAt(stream, Number(shape.origin.path) - 8).bytes;
+  }
+  const line = { width: 2, color: '#338855', cap: 'butt', dash: [] };
+  let table = createTable(doc.presentation, 3, 3, '#2468AB');
+  table = put(put(table, 0, '项目'), 1, '阶段');
+  table = changeTable(table, cellRange(table, 0, 1), 'merge');
+  table = changeTable(table, cellRange(table, 4, 7), 'merge');
+  table = fillCells(table, boundsOf(table.cells[2]), '#E12F34');
+  table = sizeBands(table, boundsOf(table.cells[2]), 'rows', 84);
+  table = borderCells(table, cellRange(table, 0, 6), 'outside', line);
+  table = await save(table);
+  assert.deepEqual([table.cells.length, table.grid.rows.length, table.grid.columns.length], [7, 3, 3]);
+  assert.equal(objectText(table.cells[0]), '项目\n阶段');
+  assert.equal(table.cells[0].colSpan, 2);
+  assert.equal(table.cells[4].rowSpan, 2);
+  assert.equal(table.cells[2].fill.color, 'rgba(225,47,52,1)');
+  assert.equal(table.cells[1].text.paragraphs[0].style.bold, true);
+  assert.ok(Math.abs(table.grid.rows[1].size - 84) < .2);
+  assert.equal(table.edges.length, 22);
+  assert.equal(table.grid.horizontal[0][0].stroke.color, 'rgba(51,136,85,1)');
+  assert.equal(table.grid.horizontal[0][0].stroke.width, 2);
+  const untouched = originalCell(table, 0);
+  const { records, field } = await server.ssrLoadModule('/src/legacy/ppt-records.ts');
+  const nativeCell = (table, index) => {
+    const fields = records({ bytes: originalCell(table, index) });
+    return { id: field(fields.find(f => f.type === RecordType.Shape), 0),
+      text: fields.find(f => f.type === RecordType.ClientTextbox)?.bytes };
+  };
+  const originalId = nativeCell(table, 1).id;
+  const changed = put(table, 1, '再次编辑');
+  const formatted = editObjectText(cellShape(changed, 1), { start: 0, end: 4,
+    body: { direction: 'eaVert', columns: 2, columnGap: 4 } });
+  table = await save(updateCell(changed, 1, formatted));
+  assert.equal(objectText(table.cells[1]), '再次编辑');
+  assert.deepEqual(originalCell(table, 0), untouched);
+  const editedCell = nativeCell(table, 1);
+  assert.equal(editedCell.id, originalId);
+
+  table = changeTable(table, boundsOf(table.cells[0]), 'split');
+  table = changeTable(table, boundsOf(table.cells[0]), 'column-after');
+  table = changeTable(table, boundsOf(table.cells[0]), 'row-after');
+  table = await save(table);
+  assert.deepEqual([table.cells.length, table.grid.rows.length, table.grid.columns.length], [15, 4, 4]);
+  const shifted = table.cells.findIndex(c => objectText(c) === '再次编辑');
+  assert.equal(shifted, 3);
+  assert.deepEqual(nativeCell(table, shifted), editedCell);
+  assert.equal(table.cells[shifted].text.direction, 'eaVert');
+  assert.equal(table.cells[shifted].text.columns, 2);
+  const ids = table.cells.map((_, index) => nativeCell(table, index).id);
+  assert.equal(new Set(ids).size, table.cells.length);
+  const corner = ownersOf(table).at(-1).at(-1);
+  const all = cellRange(table, 0, table.cells.indexOf(corner));
+  table = borderCells(table, all, 'none', line);
+  table = await save(changeTable(table, all, 'merge'));
+  assert.deepEqual([table.cells.length, table.cells[0].rowSpan, table.cells[0].colSpan, table.edges.length], [1, 4, 4, 0]);
+  const split = changeTable(table, boundsOf(table.cells[0]), 'split');
+  assert.equal(split.cells.length, 16);
+});
+
+test('PPT table detection requires a native marker and complete non-overlapping cells', async () => {
+  const { readTableGroup } = await server.ssrLoadModule('/src/legacy/ppt-table.ts');
+  const cell = x => ({ kind: 'shape', geometry: 'rect', editableText: true,
+    frame: { x, y: 20, width: 30, height: 20, rotation: 0 } });
+  const group = { kind: 'group', frame: { width: 180, height: 80 },
+    childFrame: { x: 10, y: 20, width: 60, height: 20 }, children: [cell(40), cell(10)] };
+  const marker = { instance: 1, bytes: Uint8Array.of(0x9f, 3, 1, 0, 0, 0) };
+  const table = readTableGroup(group, marker);
+  assert.deepEqual(table.cells.map(c => [c.x, c.width, c.height]), [[0, 90, 80], [90, 90, 80]]);
+  assert.equal(readTableGroup(group, { ...marker, bytes: new Uint8Array(6) }), undefined);
+  assert.equal(readTableGroup(group, { ...marker, instance: 2 }), undefined);
+  assert.equal(readTableGroup({ ...group, children: [cell(10), cell(10), cell(40)] }, marker), undefined);
+  assert.equal(readTableGroup({ ...group, children: [cell(10)] }, marker), undefined);
+});
+
+test('binary PPT embeds OpenDocument chart data with escaped text, true blanks and independent series', async () => {
+  const { chartStorage } = await server.ssrLoadModule('/src/legacy/ppt-chart-write.ts');
+  const { readStorage } = await server.ssrLoadModule('/src/legacy/ppt-chart.ts');
+  const { recordAt } = await server.ssrLoadModule('/src/legacy/ppt-records.ts');
+  const chart = changeChartType(pasteChartData(createChart(slide), 0, 0,
+    '\t=2+2\t目标\r\n北京 & 上海\t-1.25\t0\r\n华南\t\t3.5'), 'line');
+  const data = await chartStorage({ ...chart, title: 'A < B', grouping: 'stacked', dataLabels: 'value' });
+  const record = recordAt(data, 0);
+  assert.equal(record.type, RecordType.OleStorage);
+  const cfb = await readStorage(record);
+  assert.ok(cfb.has('\x01CompObj'));
+  const zip = await JSZip.loadAsync(cfb.read('package_stream'), { checkCRC32: true });
+  assert.equal(await zip.file('mimetype').async('string'), 'application/vnd.oasis.opendocument.chart');
+  const xml = await zip.file('content.xml').async('string');
+  for (const fragment of ['A &lt; B', '北京 &amp; 上海', '<text:p>=2+2</text:p>', 'chart:class="chart:line"',
+    'chart:stacked="true"', 'chart:data-label-number="value"', 'local-table.$C$2:.$C$5', 'office:value="-1.25"',
+    'office:value="NaN"', 'office:value="0"', 'office:value="3.5"']) assert.ok(xml.includes(fragment), fragment);
+  assert.ok(!xml.includes('table:formula'));
+  const invalid = { ...record, instance: 1, bytes: Uint8Array.of(255, 255, 255, 255) };
+  assert.equal(await readStorage(invalid), undefined);
+});
+
+test('PPT charts link to distinct embedded records, and readers without ODF support preserve the previews', async t => {
+  const { readFile } = await import('node:fs/promises');
+  const { readPptDocument } = await server.ssrLoadModule('/src/legacy/ppt.ts');
+  const { writePresentation } = await server.ssrLoadModule('/src/save.ts');
+  const { CompoundFile } = await server.ssrLoadModule('/src/legacy/compound-file.ts');
+  const { liveDocument, records, recordAt } = await server.ssrLoadModule('/src/legacy/ppt-records.ts');
+  const { embeddedObject, externalId } = await server.ssrLoadModule('/src/legacy/ppt-chart.ts');
+  const { drawingRecords } = await server.ssrLoadModule('/src/legacy/ppt-drawing.ts');
+  const ctx = new Proxy({ measureText: text => ({ width: text.length * 8 }) },
+    { get: (target, key) => target[key] ?? (() => {}) });
+  globalThis.document = { createElement: () => ({ getContext: () => ctx, toDataURL: () => 'data:image/png;base64,iVBORw0KGgo=' }) };
+  globalThis.Image = class { async decode() {} };
+  t.after(() => { delete globalThis.Image; delete globalThis.document; });
+  const data = Uint8Array.from(await readFile(new URL('../public/forma.ppt', import.meta.url))).buffer;
+  const { presentation, source } = await readPptDocument(data);
+  const session = new EditSession(presentation, source);
+  const chart = createChart(presentation);
+  const first = { ...session.document.slides[0], objects: [chart] };
+  session.apply(0, [first, { ...first, duplicate: true, objects: [changeChartType(chart, 'doughnut')] }]);
+  const file = await writePresentation(session.document, session.source);
+  const bytes = await file.arrayBuffer();
+  const inspect = buffer => {
+    const cfb = new CompoundFile(buffer);
+    return liveDocument(cfb.read('PowerPoint Document'), cfb.read('Current User'));
+  };
+  const snapshot = inspect(bytes);
+  const external = records(snapshot.document).find(r => r.type === RecordType.ExternalList);
+  const links = records(external).map(embeddedObject).filter(Boolean);
+  assert.equal(new Set(links.map(link => link.id)).size, 2);
+  assert.equal(new Set(links.map(link => link.persist)).size, 2);
+  const fallback = await readPptDocument(bytes);
+  fallback.source.slides.forEach(({ original, part }, index) => {
+    assert.equal(original.objects[0].kind, 'picture');
+    assert.equal(original.objects[0].origin.readOnly, true);
+    const page = snapshot.lookup(Number(part));
+    const group = drawingRecords(records(page)).find(r => r.type === RecordType.ShapeGroup);
+    const id = externalId(records(records(group)[1]));
+    assert.equal(id, links[index].id);
+    assert.equal(snapshot.lookup(links[index].persist).type, RecordType.OleStorage);
+  });
+  const editing = new EditSession(fallback.presentation, fallback.source);
+  editing.editNotes(0, 'Only change the notes');
+  const after = inspect(await (await writePresentation(editing.document, editing.source)).arrayBuffer());
+  for (const { persist } of links) assert.deepEqual(after.lookup(persist).bytes, snapshot.lookup(persist).bytes);
+  assert.equal(recordAt(new CompoundFile(bytes).read('Current User'), 0).type, RecordType.CurrentUser);
+});
+
+test('updating a chart preview reuses its image index and preserves the neighbouring image', async () => {
+  const { ArtStore } = await server.ssrLoadModule('/src/legacy/ppt-art.ts');
+  const { recordAt, records, field } = await server.ssrLoadModule('/src/legacy/ppt-records.ts');
+  const { concat } = await server.ssrLoadModule('/src/legacy/ppt-binary.ts');
+  const image = (...values) => ({ extension: 'png', data: Uint8Array.of(...values).buffer });
+  const original = new ArtStore(undefined, new Uint8Array());
+  assert.equal(original.picture(image(1, 2, 3)), 1);
+  assert.equal(original.picture(image(7, 8, 9)), 2);
+  const initial = concat(original.pictures);
+  const art = new ArtStore(recordAt(original.encode(), 0), initial);
+  assert.equal(art.picture(image(4, 5), undefined, 1), 1);
+  const group = records(recordAt(art.encode(), 0))[0];
+  const store = records(group).find(r => r.type === RecordType.BlipStore);
+  const entries = records(store);
+  const output = concat(art.pictures);
+  assert.equal(entries.length, 2);
+  assert.equal(output.length, initial.length - 1);
+  assert.deepEqual(recordAt(output, field(entries[0], 28)).bytes.slice(17), Uint8Array.of(4, 5));
+  assert.deepEqual(recordAt(output, field(entries[1], 28)).bytes.slice(17), Uint8Array.of(7, 8, 9));
+});
+
+// A small MS-OGRAPH Workbook with two visible categories and a hidden column.
+// The same data can be stored across rows or columns.
+function graphWorkbook({ byRow = true, kind = 4119, flags = 0, hole = 0, version = 0x680, linked = false } = {}) {
+  const word = (...values) => Buffer.from(values.flatMap(v => [v & 255, v >> 8]));
+  const block = (type, ...parts) => {
+    const data = Buffer.concat(parts);
+    return Buffer.concat([word(type, data.length), data]);
+  };
+  const bof = type => block(2057, word(version, type, 0, 1997, 9, 0, 6, 0));
+  const str = value => Buffer.concat([Buffer.of(value.length, 0), Buffer.from(value, 'latin1')]);
+  const cell = (s, c, value) => {
+    const header = Buffer.concat([byRow ? word(s, c) : word(c, s), Buffer.of(0), word(2)]);
+    if (value === null) return block(1, header);
+    if (typeof value === 'string') return block(516, header, str(value));
+    const num = Buffer.alloc(8);
+    num.writeDoubleLE(value);
+    return block(3, header, num);
+  };
+  const ref = (id, index) => block(4177, Buffer.of(id, 1), word(2, 0, index));
+  const series = (i, name) => Buffer.concat([block(4099, word(3, 1, 2, 2, 1, 0)), block(4147),
+    ref(0, i), block(4109, word(0), str(name)), ref(1, i), ref(2, 0), ref(3, 0), block(4148)]);
+  const count = kind === 4121 ? 1 : 2;
+  return new Uint8Array(Buffer.concat([bof(5), block(10), bof(0x8000), block(4178, word(0, 0)), block(4147),
+    block(byRow ? 4179 : 4180, word(1, count + 1)),
+    block(byRow ? 4180 : 4179, word(1, 2, 3, 4)), block(4181, Buffer.of(+byRow, 0, 0, 0, 0, 1)),
+    cell(0, 1, 'Q1'), cell(0, 2, 'Hidden'), cell(0, 3, 'Q3'),
+    cell(1, 0, 'East'), cell(1, 1, 12), cell(1, 2, 987), cell(1, 3, null),
+    cell(2, 0, 'West'), cell(2, 1, 0), cell(2, 3, -1.5),
+    ...(linked ? [block(4190, word(1, 1, 2, 2))] : []), block(4148), block(4098, Buffer.alloc(16)), block(4147),
+    series(1, 'East'), ...(count === 2 ? [series(2, 'West')] : []),
+    block(kind, kind === 4119 ? word(0, 150, flags) : kind === 4121 ? word(60, hole, 0) : word(flags)),
+    block(4117, Buffer.alloc(20)), block(4148), block(10)]));
+}
+
+test('Graph maps both data orientations, gaps, excluded columns and chart groups', async () => {
+  const { readGraph } = await server.ssrLoadModule('/src/legacy/chart-graph.ts');
+  const read = options => readGraph(graphWorkbook(options), createChart(slide).frame);
+  for (const byRow of [true, false]) {
+    const chart = read({ byRow, flags: 3 });
+    assert.equal(chart.horizontal, true);
+    assert.equal(chart.grouping, 'stacked');
+    assert.deepEqual(chart.categories, ['Q1', 'Q3']);
+    assert.deepEqual(chart.series.map(s => [s.name, ...s.values]), [['East', 12, null], ['West', 0, -1.5]]);
+  }
+  assert.equal(read({ kind: 4120, flags: 3 }).grouping, 'percentStacked');
+  assert.equal(read({ kind: 4121 }).type, 'pie');
+  assert.equal(read({ kind: 4121, hole: 40 }).holeSize, .4);
+});
+
+test('Graph rejects Excel BOFs, linked selections, unknown charts, invalid ranges and truncated streams', async () => {
+  const { readGraph } = await server.ssrLoadModule('/src/legacy/chart-graph.ts');
+  const frame = createChart(slide).frame;
+  for (const options of [{ version: 0x600 }, { linked: true }, { kind: 4123 }])
+    assert.equal(readGraph(graphWorkbook(options), frame), undefined);
+  const bytes = graphWorkbook();
+  for (let i = 0; i < bytes.length; i++) assert.equal(readGraph(bytes.subarray(0, i), frame), undefined);
+  const pos = Buffer.from(bytes).indexOf(Buffer.of(0x54, 0x10, 8, 0));
+  assert.ok(pos > 0);
+  bytes[pos + 7] = 0xff;
+  assert.equal(readGraph(bytes, frame), undefined);
+});
+
+test('Graph writes Unicode headers and series caches, blanks and numbers without altering excluded records', async () => {
+  const { readGraph, updateGraph } = await server.ssrLoadModule('/src/legacy/chart-graph.ts');
+  const frame = createChart(slide).frame;
+  const bytes = graphWorkbook({ byRow: false });
+  const graph = { ...readGraph(bytes, frame), graphSource: {} };
+  assert.equal(updateGraph(bytes, graph), bytes);
+  assert.throws(() => pasteChartData(graph, 3, 1, '2'), /Graph/);
+  assert.throws(() => pasteChartData(graph, 0, 1, 'a'.repeat(256)), /255/);
+  const changed = pasteChartData(graph, 0, 0, '\t华东📊\tWest\n一月\t\t-9.5\n三月\t4.2\t0');
+  const result = updateGraph(bytes, changed);
+  const restored = readGraph(result, frame);
+  assert.deepEqual(restored.series, changed.series);
+  assert.deepEqual(restored.categories, ['一月', '三月']);
+  const saved = Buffer.from(result);
+  assert.ok(saved.includes(Buffer.from('Hidden')));
+  assert.equal(saved.indexOf('East'), -1);
+  const hidden = Buffer.alloc(8);
+  hidden.writeDoubleLE(987);
+  assert.ok(saved.includes(hidden));
+  assert.equal(updateGraph(bytes, { ...changed, series: [] }), undefined);
+});
+
+test('Graph embeds remain independent after a slide copy, edits and repeated binary PPT saves', async t => {
+  const { readFile } = await import('node:fs/promises');
+  const { readGraph } = await server.ssrLoadModule('/src/legacy/chart-graph.ts');
+  const { readPptDocument } = await server.ssrLoadModule('/src/legacy/ppt.ts');
+  const { writePresentation } = await server.ssrLoadModule('/src/save.ts');
+  const { createStorage } = await server.ssrLoadModule('/src/legacy/compound-file.ts');
+  const { readStorage } = await server.ssrLoadModule('/src/legacy/ppt-chart.ts');
+  const { recordAt } = await server.ssrLoadModule('/src/legacy/ppt-records.ts');
+  const { container, atom, longs } = await server.ssrLoadModule('/src/legacy/ppt-binary.ts');
+  const ctx = new Proxy({ measureText: text => ({ width: text.length * 8 }) },
+    { get: (target, key) => target[key] ?? (() => {}) });
+  globalThis.document = { createElement: () => ({ getContext: () => ctx, toDataURL: () => 'data:image/png;base64,iVBORw0KGgo=' }) };
+  globalThis.Image = class { async decode() {} };
+  t.after(() => { delete globalThis.Image; delete globalThis.document; });
+  const data = Uint8Array.from(await readFile(new URL('../public/forma.ppt', import.meta.url))).buffer;
+  const { presentation, source } = await readPptDocument(data);
+  const session = new EditSession(presentation, source);
+  const workbook = graphWorkbook();
+  const classId = Buffer.from('0309020000000000c000000000000046', 'hex');
+  const storage = atom(RecordType.OleStorage, createStorage(classId, new Map([
+    ['Workbook', workbook], ['sentinel', Uint8Array.of(4, 5, 6)],
+  ])));
+  const embed = container(RecordType.OleEmbed, [
+    atom(RecordType.OleEmbedAtom, longs(0, 1)),
+    atom(RecordType.OleObject, longs(1, 0, 7, 0, 9, 0), 1),
+    atom(4026, Buffer.from('MSGraph.Chart.8', 'utf16le'), 0, 1),
+  ]);
+  const chart = { ...readGraph(workbook, createChart(presentation).frame), graphSource: { storage, embed } };
+  session.apply(0, [{ ...session.document.slides[0], objects: [chart] }]);
+  const reopen = async edit => {
+    const file = await writePresentation(edit.document, edit.source);
+    const loaded = await readPptDocument(await file.arrayBuffer());
+    return new EditSession(loaded.presentation, loaded.source);
+  };
+  const next = await reopen(session);
+  const first = next.document.slides[0];
+  const original = first.objects[0];
+  assert.deepEqual(original.graphSource.storage, storage);
+  const changed = { ...pasteChartData(original, 0, 1, '目标\n42.5\n-7'), edited: true };
+  next.apply(0, [first, { ...first, duplicate: true, objects: [changed] }]);
+  const saved = await reopen(next);
+  const [a, b] = saved.document.slides.map(page => page.objects[0]);
+  assert.deepEqual(a.graphSource.storage, storage);
+  assert.deepEqual(b.series, changed.series);
+  assert.ok(Buffer.from(b.graphSource.embed).includes(Buffer.from('MSGraph.Chart.8', 'utf16le')));
+  const cfb = await readStorage(recordAt(b.graphSource.storage, 0));
+  assert.deepEqual([...cfb.read('sentinel')], [4, 5, 6]);
+  assert.equal(cfb.has('package_stream'), false);
+  const updated = { ...pasteChartData(b, 2, 1, '105'), edited: true };
+  saved.apply(1, [saved.document.slides[0], { ...saved.document.slides[1], objects: [updated] }]);
+  const again = await reopen(saved);
+  assert.deepEqual(again.document.slides.map(s => s.objects[0].series[0].values), [[12, null], [42.5, 105]]);
+});
+
+test('embedded Excel chart ranges handle escaped sheet names, columns beyond Z and both orientations', async () => {
+  const { excelRange } = await server.ssrLoadModule('/src/legacy/chart-excel.ts');
+  assert.deepEqual(excelRange("'O''Brien 区域'!$Z$5:$AB$5", 3),
+    { sheet: "O'Brien 区域", addresses: ['Z5', 'AA5', 'AB5'] });
+  assert.deepEqual(excelRange('Sheet1!b2:b4', 3), { sheet: 'Sheet1', addresses: ['B2', 'B3', 'B4'] });
+  assert.deepEqual(excelRange('=Data!$XFD$1048576', 1), { sheet: 'Data', addresses: ['XFD1048576'] });
+  for (const ref of ['[Other.xlsx]Sheet1!A1', "'[Other.xlsx]Data'!A1", 'Table[Revenue]', 'A:B!A1',
+    'Data!XFE1', 'Data!A1048577', 'Data!A0', 'Data!B2:A1', 'Data!A1:B2', 'Data!A1,Data!A2',
+    'Data!A1:A2', 'SUM(Data!A1)', 'Data!R1C1', 'Data!A1+3']) assert.equal(excelRange(ref, 1), undefined, ref);
+  assert.equal(excelRange('Data!A1:A501', 501), undefined);
+});
+
+test('Excel chart paste refuses formula changes and out-of-range writes atomically', () => {
+  const base = createChart(slide);
+  const locked = chartRows(base).map(row => row.map(() => false));
+  locked[2][1] = true;
+  const chart = { ...base, excelSource: { locked } };
+  const before = chartRows(chart);
+  assert.throws(() => pasteChartData(chart, 1, 1, '70\n80'), /只读/);
+  assert.throws(() => pasteChartData(chart, 1, 2, '13'), /Excel/);
+  assert.throws(() => pasteChartData(chart, 4, 1, '13\n14'), /Excel/);
+  assert.throws(() => pasteChartData(chart, 1, 0, 'x\u0001y'), /Excel/);
+  assert.deepEqual(chartRows(chart), before);
+  const edited = pasteChartData(chart, 0, 0, '\t=A1\n第一季\t-17.5\n第二季\t65\n第三季\t');
+  assert.equal(edited.series[0].name, '=A1');
+  assert.deepEqual(edited.series[0].values, [-17.5, 65, null, 86]);
+  assert.equal(edited.excelSource, chart.excelSource);
+  assert.throws(() => pasteChartData(edited, 2, 1, ''), /只读/);
+});
+
+test('only chart ProgIDs identify a chart without an active Excel chart sheet', async () => {
+  const { isExcelChart } = await server.ssrLoadModule('/src/legacy/ppt-chart.ts');
+  const { atom, container } = await server.ssrLoadModule('/src/legacy/ppt-binary.ts');
+  const { recordAt } = await server.ssrLoadModule('/src/legacy/ppt-records.ts');
+  const check = (name, instance = 1) => isExcelChart(recordAt(container(RecordType.OleEmbed,
+    [atom(4026, Buffer.from(name, 'utf16le'), 0, instance)]), 0));
+  assert.ok(check('Excel.Chart.12\0'));
+  assert.ok(check('Excel.Chart'));
+  assert.equal(check('Excel.Sheet.12'), false);
+  assert.equal(check('Excel.Chart.12', 0), false);
+  assert.equal(check('Excel.Chart.12.Linked'), false);
+});
+
+test('ambiguous, linked, signed and macro-enabled embedded workbooks fall back before XML parsing', async () => {
+  const { readExcelChart } = await server.ssrLoadModule('/src/legacy/chart-excel.ts');
+  const { member } = await server.ssrLoadModule('/src/legacy/zip-member.ts');
+  for (const path of ['xl/charts/chart2.xml', 'xl/externalLinks/externalLink1.xml', '_xmlsignatures/sig1.xml',
+    'xl/vbaProject.bin', 'xl/charts/chartEx1.xml']) {
+    const zip = new JSZip();
+    zip.file('xl/workbook.xml', '<workbook/>');
+    zip.file('xl/charts/chart1.xml', '<chartSpace/>');
+    zip.file(path, 'other');
+    assert.equal(await readExcelChart(await zip.generateAsync({ type: 'uint8array' }), createChart(slide).frame, true), undefined);
+  }
+  const bounded = new JSZip().file('part.xml', '甲'.repeat(10000));
+  assert.equal((await member(bounded, 'part.xml', 30000)).length, 10000);
+  await assert.rejects(member(bounded, 'part.xml', 29999), RangeError);
+});
+
+test('PPT saves a 20-item list, rich runs, three gradient stops and a second edit without flattening text', async t => {
+  const { readFile } = await import('node:fs/promises');
+  const { readPptDocument } = await server.ssrLoadModule('/src/legacy/ppt.ts');
+  const { writePresentation } = await server.ssrLoadModule('/src/save.ts');
+  globalThis.Image = class { async decode() {} };
+  t.after(() => { delete globalThis.Image; });
+  const data = Uint8Array.from(await readFile(new URL('../public/forma.ppt', import.meta.url))).buffer;
+  const { presentation, source } = await readPptDocument(data);
+  const edit = new EditSession(presentation, source);
+  const first = edit.document.slides[0];
+  const text = Array.from({ length: 20 }, (_, i) => '区域📈 ' + i).join('\n');
+  const box = editObjectText(createTextBox(presentation, first), { start: 0, end: 0, text });
+  const numbered = editObjectText(box, { start: 0, end: text.length, paragraph: { list: { kind: 'number', type: 'arabicPeriod' } } });
+  const rich = editObjectText(numbered, { start: 0, end: 2, run: { strike: true, highlight: '#FFAA00', spacing: -1.25 } });
+  const fill = { kind: 'linear', scaled: true, angle: Math.PI / 3, stops: [
+    { offset: 0, color: '#FF0000' }, { offset: .31, color: '#00FF00' }, { offset: 1, color: '#0000FF' }] };
+  edit.apply(0, [{ ...first, objects: [{ ...rich, fill }] }]);
+  const reopen = async session => {
+    const file = await writePresentation(session.document, session.source);
+    const next = await readPptDocument(await file.arrayBuffer());
+    return new EditSession(next.presentation, next.source);
+  };
+  const saved = await reopen(edit);
+  const page = saved.document.slides[0], shape = page.objects[0];
+  assert.equal(objectText(shape), text);
+  assert.deepEqual(shape.text.paragraphs.map(p => p.bullet.text), Array.from({ length: 20 }, (_, i) => (i + 1) + '.'));
+  const [a, b] = shape.text.paragraphs[0].runs;
+  assert.deepEqual([a.style.strike, a.style.highlight, a.style.spacing], [true, '#FFAA00', -1.25]);
+  assert.equal(b.style.strike, false);
+  assert.equal(b.style.highlight, undefined);
+  assert.equal(shape.fill.stops.length, 3);
+  assert.ok(Math.abs(shape.fill.stops[1].offset - .31) < 1 / 65536);
+  assert.equal(shape.fill.stops[1].color, 'rgba(0,255,0,1)');
+  assert.ok(Math.abs(shape.fill.angle - fill.angle) < .00001);
+  const plain = editObjectText(shape, { start: 0, end: text.length, paragraph: { list: null },
+    run: { strike: false, spacing: 0, highlight: null } });
+  saved.apply(0, [page, { ...page, duplicate: true, objects: [{ ...plain, fill: { ...fill, stops: [fill.stops[0], fill.stops[2]] } }] }]);
+  const [original, copy] = (await reopen(saved)).document.slides.map(s => s.objects[0]);
+  assert.equal(original.text.paragraphs[19].bullet.text, '20.');
+  assert.equal(original.fill.stops.length, 3);
+  assert.equal(copy.text.paragraphs[0].bullet, undefined);
+  assert.equal(copy.text.paragraphs[0].runs[0].style.highlight, undefined);
+  assert.equal(copy.text.paragraphs[0].runs[0].style.strike, false);
+  assert.equal(copy.fill.stops.length, 2);
+});
+
+test('PPT keeps mixed list levels, restarts and outline references across slide copies', async () => {
+  const { TextWriter, atom, longs } = await server.ssrLoadModule('/src/legacy/ppt-binary.ts');
+  const { recordAt, records } = await server.ssrLoadModule('/src/legacy/ppt-records.ts');
+  const { legacyText, paragraphsOf } = await server.ssrLoadModule('/src/legacy/ppt-text.ts');
+  const { numberStyles, OutlineStyles, writeTextTags, shapeTextTags } = await server.ssrLoadModule('/src/legacy/ppt-text-tags.ts');
+  const { numberParagraphs } = await server.ssrLoadModule('/src/lists.ts');
+  const base = editObjectText(createTextBox(slide, slide), { start: 0, end: 0, text: 'Test' }).text;
+  const list = { kind: 'number', type: 'arabicParenR' };
+  const body = { ...base, paragraphs: numberParagraphs([list, { kind: 'number', type: 'alphaLcPeriod' },
+    list, { ...list, restart: true, start: 12 }, list, { kind: 'bullet', char: '•' }, list]
+    .map((item, index) => ({ ...base.paragraphs[0], list: item, level: index === 1 ? 1 : 0 }))) };
+  const text = new TextWriter(new Map()).encode(body, 1);
+  const styles = new OutlineStyles([]);
+  styles.append(256, 256, [text], new Map([[0, numberStyles(body)]]));
+  const copied = new OutlineStyles([recordAt(styles.finish(), 0)]);
+  copied.append(256, 256, [text], new Map());
+  copied.append(257, 256, [text], new Map());
+  const read = new OutlineStyles([recordAt(copied.finish(), 0)]);
+  assert.deepEqual(read.get(256, 0), read.get(257, 0));
+  const extra = shapeTextTags(recordAt(writeTextTags(undefined, body, text, undefined), 0)).extra;
+  const raw = legacyText(records(recordAt(atom(RecordType.ClientTextbox, text, 15), 0)));
+  const ctx = { fonts: new Map(), styles: new Map(), colors: [], onUnsupported: () => assert.fail() };
+  const restored = paragraphsOf({ ...raw, extra, style9: read.get(257, 0) }, ctx);
+  assert.deepEqual(restored.map(p => p.bullet.text), ['1)', 'a.', '2)', '12)', '13)', '•', '1)']);
+  assert.equal(restored[1].level, 1);
+  const stale = paragraphsOf({ ...raw, value: raw.value.replace('Test', 'Edit'), extra, style9: read.get(257, 0) }, ctx);
+  assert.equal(stale[3].list.restart, undefined);
+  assert.doesNotThrow(() => paragraphsOf({ ...raw, extra, style9: longs(0x3000000) }, ctx));
+});
+
+test('PPT gradient changes preserve neighboring complex properties and array header length conventions', async () => {
+  const { Properties } = await server.ssrLoadModule('/src/legacy/ppt-art.ts');
+  const { atom, concat, longs, words } = await server.ssrLoadModule('/src/legacy/ppt-binary.ts');
+  const { complexProperties } = await server.ssrLoadModule('/src/legacy/ppt-geometry.ts');
+  const { recordAt } = await server.ssrLoadModule('/src/legacy/ppt-records.ts');
+  const points = words(1, 1, 4, 12, 18), name = words(65, 66, 0);
+  const original = atom(RecordType.ShapeProperties, concat([
+    words(0x8145), longs(4), words(0x8380), longs(name.length), points, name]), 3, 2);
+  const props = new Properties(recordAt(original, 0));
+  props.fill({ kind: 'linear', angle: 0, stops: [
+    { offset: 0, color: '#FF0000' }, { offset: .25, color: '#00FF00' }, { offset: 1, color: '#0000FF' }] });
+  const gradient = recordAt(props.encode(), 0);
+  const parts = complexProperties(gradient);
+  assert.deepEqual(parts.get(0x145), points);
+  assert.deepEqual(parts.get(0x380), name);
+  assert.deepEqual(parts.get(0x197), concat([words(3, 3, 8), longs(255, 0, 0xff00, 16384, 0xff0000, 65536)]));
+  const after = new Properties(gradient);
+  after.fill({ kind: 'solid', color: '#771122' });
+  const cleared = complexProperties(recordAt(after.encode(), 0));
+  assert.deepEqual(cleared.get(0x145), points);
+  assert.deepEqual(cleared.get(0x380), name);
+  assert.equal(cleared.has(0x197), false);
+});
+
+test('PPT save verification detects damaged files, incorrect page order and text loss before disk writes', async t => {
+  const { readFile } = await import('node:fs/promises');
+  const { readPptDocument } = await server.ssrLoadModule('/src/legacy/ppt.ts');
+  const { validatePpt } = await server.ssrLoadModule('/src/legacy/ppt-validate.ts');
+  const { CompoundFile } = await server.ssrLoadModule('/src/legacy/compound-file.ts');
+  const { shapeData } = await server.ssrLoadModule('/src/legacy/ppt-drawing.ts');
+  const { recordAt } = await server.ssrLoadModule('/src/legacy/ppt-records.ts');
+  const { PptxDestination, writePresentation } = await server.ssrLoadModule('/src/save.ts');
+  globalThis.Image = class { async decode() {} };
+  t.after(() => { delete globalThis.Image; });
+  const data = Uint8Array.from(await readFile(new URL('../public/forma.ppt', import.meta.url))).buffer;
+  const { source, presentation } = await readPptDocument(data);
+  const checks = source.slides.map(s => ({ persist: Number(s.part), hidden: !!s.original.hidden }));
+  validatePpt(data, checks);
+  assert.throws(() => validatePpt(data.slice(0, 1024), checks), /校验/);
+  assert.throws(() => validatePpt(data, [...checks].reverse()), /校验/);
+  const stream = new CompoundFile(data).read('PowerPoint Document');
+  const first = source.slides[0].original;
+  const obj = first.objects.find(s => s.text && objectText(s).includes('Spaces'));
+  const id = shapeData(recordAt(stream, Number(obj.origin.path) - 8)).id;
+  const replacement = editObjectText(obj, { start: 0, end: 1, text: 'Changed' });
+  checks[0].shapes = new Map([[id, { text: replacement.text }]]);
+  assert.throws(() => validatePpt(data, checks), /第 1 张/);
+  const session = new EditSession(presentation, source);
+  const invalid = editObjectText(obj, { start: 0, end: 1, text: 'A\u0001B' });
+  session.apply(0, [{ ...first, objects: [invalid] }]);
+  const dest = new PptxDestination();
+  let writes = 0;
+  const handle = { name: 'test.ppt', getFile: async () => ({ size: 100, lastModified: 1 }),
+    createWritable: async () => { writes++; } };
+  await assert.rejects(dest.write('test.ppt', () => writePresentation(session.document, source), async () => handle), /校验/);
+  assert.equal(writes, 0);
+});
+
+test('PPT round trip retargets links, animation targets and builds on copied and deleted slides', async t => {
+  const R = RecordType;
+  const { createStorage, CompoundFile } = await server.ssrLoadModule('/src/legacy/compound-file.ts');
+  const { liveDocument, records, field, utf16 } = await server.ssrLoadModule('/src/legacy/ppt-records.ts');
+  const { atom, container, concat, longs, utf16le } = await server.ssrLoadModule('/src/legacy/ppt-binary.ts');
+  const { readPptDocument } = await server.ssrLoadModule('/src/legacy/ppt.ts');
+  const { writePresentation } = await server.ssrLoadModule('/src/save.ts');
+  const { copySlideObject } = await server.ssrLoadModule('/src/edit-session.ts');
+  const click = key => container(R.Interactive, [atom(R.InteractiveAtom, longs(0, key, 4, 7))]);
+  const link = (key, target, instance) => container(R.Hyperlink, [
+    atom(R.HyperlinkAtom, longs(key)), atom(R.CString, utf16le(target), 0, instance)]);
+  const persist = id => atom(R.SlidePersist, longs(id, 4, 0, 254 + id, 0));
+  const doc = container(R.Document, [
+    atom(R.DocumentAtom, longs(5760, 4320)),
+    container(R.DrawingGroup, [container(R.DrawingGroupContainer, [atom(0xf006, longs(1027, 2, 3, 1, 1, 3))])]),
+    container(R.ExternalList, [atom(R.ExternalSeed, longs(3)), link(1, '257,2,Title', 3),
+      link(2, 'https://example.test/', 1)]),
+    container(R.SlideList, [persist(2), atom(R.TextHeader, longs(4)), atom(R.TextChars, utf16le('See web and page')),
+      click(2), atom(R.TextRange, longs(4, 7)), click(1), atom(R.TextRange, longs(12, 17)), persist(3)]),
+  ]);
+  const shape = (id, text) => container(R.ShapeContainer, [atom(R.Shape, longs(id, 0xa00), 2, 202),
+    atom(R.ClientAnchor, longs(0, 0, 1500, 500)), container(R.ClientData, [click(1)]), container(R.ClientTextbox, text)]);
+  const ids = [1025, 1026];
+  const timing = concat([
+    atom(R.AnimationHash, longs(0)),
+    container(R.BuildList, ids.map(id => container(R.ParaBuild, [atom(R.Build, longs(0, 0, id, 0))]))),
+    container(R.TimeNode, ids.map(id => container(R.TimeNode, [container(0xf13c, [
+      atom(R.VisualShape, longs(0, 1, id, -1, -1))])]))),
+  ]);
+  const definition = atom(R.SlideAtom, longs(16, 0, 0, 0, 0, 7), 2);
+  const page = container(R.Slide, [definition, container(R.Drawing, [container(R.DrawingContainer, [
+    atom(0xf008, longs(3, 1026), 0, 1), container(R.ShapeGroup, [
+      container(R.ShapeContainer, [atom(R.Shape, longs(1024, 5), 2)]),
+      shape(1025, [atom(R.OutlineTextRef, longs(0))]),
+      shape(1026, [atom(R.TextHeader, longs(4)), atom(R.TextChars, utf16le('More'))]),
+    ])])]), container(R.ProgTags, [container(R.BinaryTag, [atom(R.CString, utf16le('___PPT10')), atom(R.TagData, timing)])])]);
+  const body = concat([doc, page, container(R.Slide, [definition])]);
+  const directory = atom(R.PersistDirectory, longs(0x300001, 0, doc.length, doc.length + page.length));
+  const edit = atom(R.UserEdit, longs(256, 0, 0, body.length, 1, 4, 0));
+  const data = createStorage(new Uint8Array(16), new Map([
+    ['PowerPoint Document', concat([body, directory, edit])],
+    ['Current User', atom(R.CurrentUser, longs(20, 0xe391c05f, body.length + directory.length))],
+  ]));
+  const { presentation, source } = await readPptDocument(data.buffer);
+  const session = new EditSession(presentation, source);
+  const [first, second] = session.document.slides;
+  const [label, more] = first.objects;
+  const changed = editObjectText(label, { start: 0, end: 0, text: '前言📈 ' });
+  const save = async slides => {
+    session.apply(0, slides);
+    const file = new CompoundFile(await (await writePresentation(session.document, source)).arrayBuffer());
+    return liveDocument(file.read('PowerPoint Document'), file.read('Current User'));
+  };
+  const child = (r, type) => records(r).find(item => item.type === type);
+  const all = (r, type) => records(r).filter(item => item.type === type);
+  const ranges = r => all(r, R.TextRange).map(a => [field(a, 0), field(a, 4)]);
+  const shapes = r => records(child(child(child(r, R.Drawing), R.DrawingContainer), R.ShapeGroup)).slice(1);
+  function verifyTiming(r, expected) {
+    const data = child(child(child(r, R.ProgTags), R.BinaryTag), R.TagData);
+    const builds = records(child(data, R.BuildList)).map(b => field(child(b, R.Build), 8));
+    const targets = records(child(data, R.TimeNode)).map(n => field(child(records(n)[0], R.VisualShape), 8));
+    assert.deepEqual(builds, expected);
+    assert.deepEqual(targets, expected);
+  }
+  const saved = await save([first, { ...first, duplicate: true, objects: [more, changed] }, second]);
+  const links = all(child(saved.document, R.ExternalList), R.Hyperlink);
+  assert.equal(utf16.decode(child(links[0], R.CString).bytes), '257,3,Title');
+  const list = child(saved.document, R.SlideList);
+  assert.deepEqual(ranges(list), [[4, 7], [12, 17], [9, 12], [17, 22]]);
+  const copy = saved.lookup(field(all(list, R.SlidePersist)[1], 0));
+  const copied = shapes(copy).map(s => field(child(s, R.Shape), 0));
+  assert.ok(copied.every(id => id > 1026));
+  verifyTiming(saved.lookup(2), ids);
+  verifyTiming(copy, copied.reverse());
+
+  // A different *valid* ID must still be rejected when it belongs to the wrong target.
+  const original = CompoundFile.prototype.replaceStreams;
+  let damage;
+  t.mock.method(CompoundFile.prototype, 'replaceStreams', function (changes) {
+    if (damage) {
+      const stream = changes.get('PowerPoint Document');
+      const out = liveDocument(stream, changes.get('Current User'));
+      if (damage === '动画') {
+        const pid = field(all(child(out.document, R.SlideList), R.SlidePersist)[1], 0);
+        const page = out.lookup(pid);
+        const data = child(child(child(page, R.ProgTags), R.BinaryTag), R.TagData);
+        const node = records(child(data, R.TimeNode))[0];
+        const other = field(child(shapes(page)[0], R.Shape), 0);
+        child(records(node)[0], R.VisualShape).bytes.set(longs(other), 8);
+      } else {
+        const link = child(child(out.document, R.ExternalList), R.Hyperlink);
+        if (damage === '缺少超链接') child(link, R.HyperlinkAtom).bytes.set(longs(999));
+        else child(link, R.CString).bytes.set(utf16le('256,1,Title'));
+      }
+    }
+    return original.call(this, changes);
+  });
+  for (damage of ['动画', '超链接', '缺少超链接']) {
+    const copy = { ...first, duplicate: true, objects: [more, changed] };
+    await assert.rejects(save([{ ...first, objects: [label] }, copy, second]), new RegExp(damage.replace('缺少', '')));
+  }
+  damage = undefined;
+  const pasted = await save([first, { ...second, objects: [copySlideObject(changed, first.source.part)] }]);
+  const [clone] = shapes(pasted.lookup(3));
+  assert.deepEqual(ranges(child(clone, R.ClientTextbox)), [[9, 12], [17, 22]]);
+  assert.equal(field(child(child(child(clone, R.ClientData), R.Interactive), R.InteractiveAtom), 4), 1);
+  const deleted = await save([{ ...first, objects: [changed] }]);
+  verifyTiming(deleted.lookup(2), [1025]);
+  assert.deepEqual(ranges(child(deleted.document, R.SlideList)), [[9, 12]]);
+  assert.equal(child(child(shapes(deleted.lookup(2))[0], R.ClientData), R.Interactive), undefined);
+});
+
+test('PPT text actions follow successive UTF-16 edits and drop links on removed phrases', async () => {
+  const R = RecordType;
+  const { textActions, copyActions } = await server.ssrLoadModule('/src/legacy/ppt-links.ts');
+  const { records, recordAt, field } = await server.ssrLoadModule('/src/legacy/ppt-records.ts');
+  const { atom, container, longs, concat, utf16le } = await server.ssrLoadModule('/src/legacy/ppt-binary.ts');
+  const action = (kind, instance) => container(R.Interactive, [atom(R.InteractiveAtom, longs(0, 4, kind, 8))], instance);
+  const text = value => concat([atom(R.TextHeader, longs(4)), atom(R.TextChars, utf16le(value))]);
+  const source = records(recordAt(container(R.ClientTextbox, [
+    text('A正文B'), action(4, 1), atom(R.TextRange, longs(1, 3), 0, 1),
+  ]), 0));
+  const range = (value, changes) => {
+    const result = textActions(source, text(value), changes);
+    const [, , hover, span] = records(recordAt(container(R.ClientTextbox, [result]), 0));
+    return span && [hover.instance, span.instance, field(span, 0), field(span, 4)];
+  };
+  assert.deepEqual(range('A正文B', [{ start: 0, end: 3, run: { bold: true } }]), [1, 1, 1, 3]);
+  assert.deepEqual(range('📌A正中文B!', [
+    { start: 0, end: 0, text: '📌' }, { start: 4, end: 4, text: '中' }, { start: 7, end: 7, text: '!' },
+  ]), [1, 1, 3, 6]);
+  assert.deepEqual(range('A内容页B'), [1, 1, 1, 4]);
+  assert.equal(range('AB'), undefined);
+  assert.equal(range('其他内容'), undefined);
+  const copied = copyActions(recordAt(container(R.ClientData, [action(2, 0), action(3, 1)]), 0));
+  assert.deepEqual(records(copied).map(item => item.instance), [1]);
+});
+
+test('PPT slide reordering leaves external subaddresses and name-only links intact', async () => {
+  const R = RecordType;
+  const { updateSlideLinks } = await server.ssrLoadModule('/src/legacy/ppt-links.ts');
+  const { records, recordAt, utf16 } = await server.ssrLoadModule('/src/legacy/ppt-records.ts');
+  const { atom, container, longs, raw, utf16le } = await server.ssrLoadModule('/src/legacy/ppt-binary.ts');
+  const link = (id, location, target) => container(R.Hyperlink, [atom(R.HyperlinkAtom, longs(id)),
+    ...(target ? [atom(R.CString, utf16le(target), 0, 1)] : []), atom(R.CString, utf16le(location), 0, 3)]);
+  const external = link(1, '257,2,Title', 'other.ppt'), name = link(2, 'Summary');
+  const list = container(R.ExternalList, [external, name, link(3, '0,2,Slide 2')]);
+  const objects = new Map([[1, container(R.Document, [list])]]);
+  updateSlideLinks(objects, 1, [256, 257], [257, 256]);
+  const links = records(records(recordAt(objects.get(1), 0))[0]);
+  assert.deepEqual(raw(links[0]), external);
+  assert.deepEqual(raw(links[1]), name);
+  assert.equal(utf16.decode(records(links[2])[1].bytes), '257,1,Slide 1');
+});
+
+test('PPT picture masks, signed crop values and image fills survive duplication and resetting', async t => {
+  const { readFile } = await import('node:fs/promises');
+  const { readPptDocument } = await server.ssrLoadModule('/src/legacy/ppt.ts');
+  const { imageIndices } = await server.ssrLoadModule('/src/legacy/ppt-drawing.ts');
+  const { writePresentation } = await server.ssrLoadModule('/src/save.ts');
+  const { resetCrop } = await server.ssrLoadModule('/src/picture-edit.ts');
+  const { copySlideObject } = await server.ssrLoadModule('/src/edit-session.ts');
+  globalThis.Image = class { naturalWidth = 400; naturalHeight = 200; async decode() {} };
+  let previews = 0;
+  globalThis.document = { createElement: () => ({
+    getContext: () => ({ drawImage() { previews++; } }),
+    toDataURL: () => 'data:image/png;base64,iVBORw0KGgo=',
+  }) };
+  t.after(() => { delete globalThis.Image; delete globalThis.document; });
+  const data = Uint8Array.from(await readFile(new URL('../public/forma.ppt', import.meta.url))).buffer;
+  let doc = await readPptDocument(data);
+  const save = async objects => {
+    const session = new EditSession(doc.presentation, doc.source);
+    session.apply(0, [{ ...session.document.slides[0], objects }]);
+    const blob = await writePresentation(session.document, doc.source);
+    doc = await readPptDocument(await blob.arrayBuffer());
+    return doc.presentation.slides[0].objects;
+  };
+  const embedded = { data: Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10).buffer, extension: 'png' };
+  const crop = [.25, .125, -.0625, .25];
+  const fill = { kind: 'image', image: new Image(), crop, inset: [0, 0, 0, 0] };
+  const frame = { width: 240, height: 120, x: 100, y: 90, rotation: Math.PI / 6, flipX: true, flipY: false };
+  const picture = { kind: 'picture', geometry: 'ellipse', fill, frame, embedded };
+  const shape = { kind: 'shape', geometry: 'rect', frame, fill: { ...fill, embedded } };
+  const [photo, box, duplicate] = await save([picture, shape, { ...picture, geometry: 'diamond' }]);
+  assert.equal(duplicate.geometry, 'diamond');
+  assert.equal(previews, 1);
+  assert.equal(photo.geometry, 'ellipse');
+  assert.equal(photo.frame.flipX, true);
+  assert.ok(Math.abs(photo.frame.rotation - frame.rotation) < 1e-5);
+  assert.deepEqual(photo.fill.crop, crop);
+  assert.equal(box.kind, 'shape');
+  assert.deepEqual(box.fill.crop, crop);
+  assert.equal(box.fill.image, photo.fill.image);
+  const index = imageIndices.get(photo.fill.image);
+  const masks = ['roundRect', 'ellipse', 'triangle', 'diamond', 'hexagon', 'chevron', 'rightArrow', 'flowChartTerminator'];
+  const copied = await save(masks.map(geometry => ({ ...copySlideObject(photo, doc.source.slides[0].part), geometry })));
+  assert.deepEqual(copied.map(o => o.geometry), masks);
+  assert.ok(copied.every(o => o.kind === 'picture' && imageIndices.get(o.fill.image) === index));
+  assert.equal(previews, 1);
+  const [rect, changed, untouched] = await save([{ ...resetCrop(copied[0]), geometry: 'rect' },
+    { ...copied[1], fill: { ...copied[1].fill, crop: [.125, 0, 0, 0] } }, copied[2]]);
+  assert.equal(rect.kind, 'picture');
+  assert.equal(rect.geometry, undefined);
+  assert.deepEqual(rect.fill.crop, [0, 0, 0, 0]);
+  assert.deepEqual(changed.fill.crop, [.125, 0, 0, 0]);
+  assert.deepEqual(untouched.fill.crop, crop);
+  assert.equal(imageIndices.get(rect.fill.image), index);
+  assert.equal(previews, 2);
+});
+
+test('PPT retains vertical text, columns, fractional font sizes and mixed caps through a second edit', async t => {
+  const { readFile } = await import('node:fs/promises');
+  const { readPptDocument } = await server.ssrLoadModule('/src/legacy/ppt.ts');
+  const { writePresentation } = await server.ssrLoadModule('/src/save.ts');
+  globalThis.Image = class { async decode() {} };
+  t.after(() => { delete globalThis.Image; });
+  let doc = await readPptDocument(Uint8Array.from(await readFile(new URL('../public/forma.ppt', import.meta.url))).buffer);
+  const save = async objects => {
+    const session = new EditSession(doc.presentation, doc.source);
+    session.apply(0, [{ ...session.document.slides[0], objects }]);
+    const file = await writePresentation(session.document, session.source);
+    doc = await readPptDocument(await file.arrayBuffer());
+    return doc.presentation.slides[0].objects;
+  };
+  let box = createTextBox(doc.presentation, doc.presentation.slides[0]);
+  box = editObjectText(box, { start: 0, end: 0, text: 'Abc中文\n第三行' });
+  box = editObjectText(box, { start: 0, end: 3, run: { size: 21.125, kerning: 0, caps: 'small', spacing: 1.25 } });
+  box = editObjectText(box, { start: 3, end: 5, run: { size: 19.625, kerning: 8.5, caps: 'all' } });
+  const directions = ['eaVert', 'vert270', 'vert'];
+  const saved = await save(directions.map(direction => editObjectText(box, { start: 0, end: 0,
+    body: { direction, columns: 3, columnGap: 9.75 } })));
+  assert.deepEqual(saved.map(s => s.text.direction), directions);
+  assert.deepEqual(saved.map(s => s.text.columns), [3, 3, 3]);
+  const [changed, horizontal] = await save([editObjectText(saved[0], { start: 6, end: 9, text: '新文字' }),
+    editObjectText(saved[1], { start: 0, end: 0, body: { columns: 1, columnGap: 0, direction: 'horz' } })]);
+  const [a, b] = changed.text.paragraphs[0].runs;
+  assert.equal(objectText(changed), 'Abc中文\n新文字');
+  assert.deepEqual([changed.text.direction, changed.text.columns, changed.text.columnGap], ['eaVert', 3, 9.75]);
+  assert.deepEqual([a.style.size, a.style.kerning, a.style.caps, a.style.spacing], [21.125, 0, 'small', 1.25]);
+  assert.deepEqual([b.style.size, b.style.kerning, b.style.caps], [19.625, 8.5, 'all']);
+  assert.equal(horizontal.text.direction ?? 'horz', 'horz');
+  assert.equal(horizontal.text.columns, 1);
+  assert.equal(horizontal.text.columnGap ?? 0, 0);
+});
+
+test('PPT ignores stale layout metadata after external text edits', async () => {
+  const { TextWriter, atom } = await server.ssrLoadModule('/src/legacy/ppt-binary.ts');
+  const { recordAt, records } = await server.ssrLoadModule('/src/legacy/ppt-records.ts');
+  const { legacyText } = await server.ssrLoadModule('/src/legacy/ppt-text.ts');
+  const { readLayout, writeTextTags, shapeTextTags } = await server.ssrLoadModule('/src/legacy/ppt-text-tags.ts');
+  const box = editObjectText(createTextBox(slide, slide), { start: 0, end: 0, text: 'Test' });
+  const body = { ...box.text, columns: 2, columnGap: 10 };
+  const text = new TextWriter(new Map()).encode(body, 4);
+  const source = legacyText(records(recordAt(atom(RecordType.ClientTextbox, text, 15), 0)));
+  const { layoutData } = shapeTextTags(recordAt(writeTextTags(undefined, body, text, undefined), 0));
+  assert.equal(readLayout(layoutData, source.value, source.style).body.columns, 2);
+  assert.equal(readLayout(layoutData, 'Edit', source.style), undefined);
+  assert.equal(readLayout(layoutData.subarray(1), source.value, source.style), undefined);
+  const invalid = layoutData.slice();
+  new DataView(invalid.buffer).setUint32(4, 0xffffffff, true);
+  assert.equal(readLayout(invalid, source.value, source.style), undefined);
+});
+
+test('PPT validation blocks misbound pictures, table cells and chart storage before overwriting a file or draft', async t => {
+  const { readFile } = await import('node:fs/promises');
+  const { readPptDocument } = await server.ssrLoadModule('/src/legacy/ppt.ts');
+  const { PptxDestination, writePresentation, PptValidationError } = await server.ssrLoadModule('/src/save.ts');
+  const { DraftSession } = await server.ssrLoadModule('/src/drafts.ts');
+  const { CompoundFile, binaryView } = await server.ssrLoadModule('/src/legacy/compound-file.ts');
+  const { liveDocument, records, field } = await server.ssrLoadModule('/src/legacy/ppt-records.ts');
+  const { embeddedObject } = await server.ssrLoadModule('/src/legacy/ppt-chart.ts');
+  const { Property, drawingRecords, shapeData } = await server.ssrLoadModule('/src/legacy/ppt-drawing.ts');
+  const R = RecordType;
+  const ctx = new Proxy({ measureText: s => ({ width: s.length * 8 }) }, { get: (obj, key) => obj[key] ?? (() => {}) });
+  globalThis.document = { createElement: () => ({ getContext: () => ctx, toDataURL: () => 'data:image/png;base64,iVBORw0KGgo=' }) };
+  globalThis.Image = class { async decode() {} };
+  t.after(() => { delete globalThis.Image; delete globalThis.document; });
+  const bytes = Uint8Array.from(await readFile(new URL('../public/forma.ppt', import.meta.url))).buffer;
+  const { presentation, source } = await readPptDocument(bytes);
+  const session = new EditSession(presentation, source);
+  const first = session.document.slides[0];
+  const image = { kind: 'picture', frame: first.objects[0].frame, fill: { kind: 'image', image: new Image(),
+    crop: [0, .25, 0, 0], inset: [0, 0, 0, 0] },
+    embedded: { data: Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10).buffer, extension: 'png' } };
+  const objects = [image, createTable(presentation, 2, 2, '#234567'), createChart(presentation)];
+  const lastDraft = { id: 'keep', revision: 'previous' };
+  let stored = lastDraft;
+  const draft = new DraftSession(session, 'sample.ppt', lastDraft, false, () => {}, async () => {
+    await writePresentation(session.document, source);
+    return stored = { ...lastDraft, revision: 'current' };
+  });
+  session.apply(0, [{ ...first, objects }]);
+  const original = CompoundFile.prototype.replaceStreams;
+  let fault;
+  // Corrupt the outgoing stream only. The writer still has the original model and IDs.
+  t.mock.method(CompoundFile.prototype, 'replaceStreams', function (changes) {
+    if (fault && changes.has('PowerPoint Document')) {
+      const { document, lookup } = liveDocument(changes.get('PowerPoint Document'), changes.get('Current User'));
+      const child = (r, type) => records(r).find(c => c.type === type);
+      const group = drawingRecords(records(lookup(+first.source.part))).find(c => c.type === R.ShapeGroup);
+      const [, photo, table, chart] = records(group);
+      if (fault === '图片') {
+        const props = shapeData(photo).propertyTable;
+        const view = binaryView(props.bytes);
+        const other = shapeData(chart).properties.get(Property.image);
+        for (let i = 0; i < props.instance * 6; i += 6) if ((view.getUint16(i, true) & 0x3fff) === Property.image)
+          view.setUint32(i + 2, other, true);
+      } else if (fault === '表格') {
+        const [, a, b] = records(table);
+        child(b, R.ChildAnchor).bytes.set(child(a, R.ChildAnchor).bytes);
+      } else if (fault === '图表' || fault === '缺少图表') {
+        const embed = child(child(document, R.ExternalList), R.OleEmbed);
+        if (fault === '缺少图表') child(embed, R.OleObject).bytes.set(new Uint8Array(4), 16);
+        else lookup(embeddedObject(embed).persist).bytes[5] ^= 1;
+      }
+    }
+    return original.call(this, changes);
+  });
+  let writes = 0;
+  const handle = { name: 'sample.ppt', getFile: async () => ({ size: 500, lastModified: 2 }),
+    createWritable: async () => { writes++; } };
+  const dest = new PptxDestination();
+  for (fault of ['图片', '表格', '图表', '缺少图表']) {
+    const kind = fault.replace('缺少', '');
+    await assert.rejects(dest.write('sample.ppt', () => writePresentation(session.document, source), async () => handle),
+      e => e instanceof PptValidationError && e.message.includes('第 1 张') && e.message.includes(kind));
+    assert.equal(writes, 0);
+    await draft.flush(true);
+    assert.equal(draft.state, 'failed');
+    assert.ok(draft.error.includes(kind));
+    assert.equal(stored, lastDraft);
+    assert.equal(draft.info, lastDraft);
+  }
+  fault = undefined;
+  await draft.flush(true);
+  assert.equal(draft.state, 'saved');
+  assert.equal(stored.revision, 'current');
+  assert.equal(draft.error, '');
+});
+
+test('CFB picture views borrow contiguous bytes and validate fragmented chains', async () => {
+  const { CompoundFile, createStorage } = await server.ssrLoadModule('/src/legacy/compound-file.ts');
+  const pixels = Uint8Array.from({ length: 8601 }, (_, i) => i % 243);
+  const bytes = createStorage(new Uint8Array(16), new Map([['Pictures', pixels], ['Small', pixels.slice(0, 30)]]));
+  const file = new CompoundFile(bytes.buffer);
+  const view = file.readView('Pictures');
+  assert.equal(view.buffer, bytes.buffer);
+  assert.equal(view.byteOffset, 512);
+  file.read('Pictures').fill(0);
+  assert.deepEqual(view, pixels);
+  assert.deepEqual(file.readView('Small'), pixels.slice(0, 30));
+  const out = file.replaceStreams(new Map([['Small', new Uint8Array(5000)]]));
+  assert.deepEqual(new CompoundFile(out).readView('Pictures'), pixels);
+  assert.deepEqual(view, pixels);
+
+  // Swap sectors 1 and 2, preserving the logical stream order.
+  const fat = new DataView(bytes.buffer, (new DataView(bytes.buffer).getUint32(76, true) + 1) * 512);
+  const second = bytes.slice(1024, 1536);
+  bytes.copyWithin(1024, 1536, 2048);
+  bytes.set(second, 1536);
+  fat.setUint32(0, 2, true);
+  fat.setUint32(8, 1, true);
+  fat.setUint32(4, 3, true);
+  const fragmented = new CompoundFile(bytes.buffer).readView('Pictures');
+  assert.notEqual(fragmented.buffer, bytes.buffer);
+  assert.deepEqual(fragmented, pixels);
+  fat.setUint32(4, 2, true);
+  assert.throws(() => new CompoundFile(bytes.buffer).readView('Pictures'));
+  fat.setUint32(4, 0xfffffffe, true);
+  assert.throws(() => new CompoundFile(bytes.buffer).readView('Pictures'));
+});
+
+test('PPT recropping recycles private previews without overwriting sources or shared copies', async t => {
+  const { readFile } = await import('node:fs/promises');
+  const { readPptDocument } = await server.ssrLoadModule('/src/legacy/ppt.ts');
+  const { imageIndices, shapeData, LegacyImages, Property } = await server.ssrLoadModule('/src/legacy/ppt-drawing.ts');
+  const { liveDocument, recordAt, records } = await server.ssrLoadModule('/src/legacy/ppt-records.ts');
+  const { CompoundFile } = await server.ssrLoadModule('/src/legacy/compound-file.ts');
+  const { writePresentation } = await server.ssrLoadModule('/src/save.ts');
+  const { copySlideObject } = await server.ssrLoadModule('/src/edit-session.ts');
+  globalThis.Image = class { naturalWidth = 400; naturalHeight = 200; async decode() {} };
+  let preview = 0;
+  globalThis.document = { createElement: () => ({
+    getContext: () => ({ drawImage() {} }),
+    toDataURL: () => 'data:image/png;base64,' + Buffer.alloc(8192, ++preview).toString('base64'),
+  }) };
+  t.after(() => { delete globalThis.Image; delete globalThis.document; });
+  let doc = await readPptDocument(Uint8Array.from(await readFile(new URL('../public/forma.ppt', import.meta.url))).buffer);
+  const picture = { kind: 'picture', geometry: 'ellipse',
+    frame: { width: 240, height: 120, x: 10, y: 10, rotation: 0, flipX: false, flipY: false },
+    embedded: { data: Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10).buffer, extension: 'png' },
+    fill: { kind: 'image', image: new Image(), crop: [0, 0, 0, 0], inset: [0, 0, 0, 0] } };
+  const crop = (photo, left) => ({ ...photo, fill: { ...photo.fill, crop: [left, 0, 0, 0] } });
+  let sourceId;
+  async function save(pages, expected, duplicate = false) {
+    const session = new EditSession(doc.presentation, doc.source);
+    session.apply(0, pages.map((objects, i) => ({ ...session.document.slides[duplicate ? 0 : i], objects, duplicate: duplicate && i > 0 })));
+    const blob = await writePresentation(session.document, doc.source);
+    const data = await blob.arrayBuffer();
+    doc = await readPptDocument(data);
+    const file = new CompoundFile(data);
+    const stream = file.read('PowerPoint Document');
+    const live = liveDocument(stream, file.read('Current User'));
+    const images = new LegacyImages(records(live.document), file.readView('Pictures'));
+    const objects = doc.presentation.slides.flatMap(s => s.objects);
+    assert.deepEqual(objects.map(object => {
+      const id = imageIndices.get(object.fill.image);
+      sourceId ??= id;
+      assert.equal(id, sourceId);
+      assert.deepEqual(images.blip(id).bytes.slice(-8), new Uint8Array(picture.embedded.data));
+      const shape = shapeData(recordAt(stream, Number(object.origin.path) - 8));
+      return images.blip(shape.properties.get(Property.fillImage)).bytes.at(-1);
+    }), expected);
+    return objects;
+  }
+  let [photo] = await save([[picture]], [10]);
+  [photo] = await save([[crop(photo, .125)]], [1]);
+  const size = doc.source.data.byteLength;
+  for (let i = 2; i <= 6; i++) {
+    [photo] = await save([[crop(photo, i / 16 + .125)]], [i]);
+    assert.equal(doc.source.data.byteLength, size);
+  }
+  const duplicate = copySlideObject(photo, doc.source.slides[0].part);
+  const [changed, copy] = await save([[crop(photo, .25), duplicate]], [7, 6]);
+  const [updated, other, ...second] = await save([[crop(changed, .125), copy], [changed, copy]], [8, 6, 7, 6], true);
+  await save([[updated, crop(other, .125)], second], [8, 9, 7, 6]);
+});
+
+
+test('PPT accepts the short anonymous Mac Current User atom and writes the actual size on edit', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const { CompoundFile } = await server.ssrLoadModule('/src/legacy/compound-file.ts');
+  const { readPptDocument } = await server.ssrLoadModule('/src/legacy/ppt.ts');
+  const { recordAt, liveDocument } = await server.ssrLoadModule('/src/legacy/ppt-records.ts');
+  const { writePresentation } = await server.ssrLoadModule('/src/save.ts');
+  const file = new CompoundFile(Uint8Array.from(await readFile(new URL('../public/forma.ppt', import.meta.url))).buffer);
+  const user = Uint8Array.from(Buffer.from('0000f60f1c000000140000005fc091e3000000000000f4030300000108000000', 'hex'));
+  user.set(file.read('Current User').subarray(16, 20), 16);
+  const input = file.replaceStreams(new Map([['Current User', user]]));
+  const { presentation, source } = await readPptDocument(input);
+  const session = new EditSession(presentation, source);
+  const original = await writePresentation(session.document, source);
+  assert.deepEqual(await original.arrayBuffer(), input);
+  const [first, ...rest] = session.document.slides;
+  session.apply(0, [{ ...first, notes: 'Updated' }, ...rest]);
+  const data = await (await writePresentation(session.document, source)).arrayBuffer();
+  assert.equal(recordAt(new CompoundFile(data).read('Current User'), 0).bytes.length, 24);
+  assert.equal((await readPptDocument(data)).presentation.slides[0].notes, 'Updated');
+  const stream = file.read('PowerPoint Document');
+  assert.throws(() => liveDocument(stream, user.slice(0, 31)));
+  user[20] = 1;
+  assert.throws(() => liveDocument(stream, user));
+});
+
+test('Mac PPT sync-flushed OLE streams keep embedded data and reject bad lengths or checksums', async () => {
+  const { deflateSync, constants } = await import('node:zlib');
+  const { createStorage } = await server.ssrLoadModule('/src/legacy/compound-file.ts');
+  const { readStorage } = await server.ssrLoadModule('/src/legacy/ppt-chart.ts');
+  const { atom, longs, concat } = await server.ssrLoadModule('/src/legacy/ppt-binary.ts');
+  const { recordAt } = await server.ssrLoadModule('/src/legacy/ppt-records.ts');
+  const bytes = Uint8Array.from({ length: 1920 }, (_, i) => (i * 17) % 253);
+  const storage = createStorage(new Uint8Array(16), new Map([['package_stream', bytes]]));
+  const read = (payload, size = storage.length) => readStorage(recordAt(atom(RecordType.OleStorage,
+    concat([longs(size), payload]), 0, 1), 0));
+  const mac = deflateSync(storage, { level: 1, finishFlush: constants.Z_SYNC_FLUSH });
+  const normal = deflateSync(storage, { level: 1 });
+  for (const data of [mac, normal]) assert.deepEqual((await read(data)).read('package_stream'), bytes);
+  assert.equal(await read(mac, storage.length + 1), undefined);
+  assert.equal(await read(mac, storage.length - 1), undefined);
+  await assert.rejects(read(mac.subarray(0, -1)));
+  normal[normal.length - 1] ^= 1;
+  await assert.rejects(read(normal));
 });

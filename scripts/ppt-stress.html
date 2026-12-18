@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Legacy PPT round-trip benchmark</title>
+<style>body{font:16px system-ui; margin:3em}pre{white-space:pre-wrap}a{margin-right:2em}</style>
+<h1>Legacy PPT round-trip benchmark</h1>
+<p>Generate 24 images and edit the presentation three times in this browser. No files are uploaded.</p>
+<button id="start">Run benchmark</button>
+<pre id="result"></pre><div id="files"></div>
+<h2>Check desktop copies</h2>
+<p>Move the first object on slide 1 in PowerPoint, save as PPT and select the resulting benchmark files.</p>
+<label>Desktop copies <input id="copies" type="file" accept=".ppt" multiple></label>
+<pre id="desktop"></pre>
+<script type="module" src="./ppt-stress.mjs"></script>
+</html>

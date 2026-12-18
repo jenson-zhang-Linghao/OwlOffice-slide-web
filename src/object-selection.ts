@@ -1,3 +1,4 @@
+import { groupTarget, replaceNested } from './group-target';
 import { onLanguageChange, t } from './i18n';
 import { dragEndpoint, endpoints, followConnections, hitsConnector, isConnector, ports, withKeys, type Connector } from './connectors';
 import { editableObject, type EditableSlide } from './edit-session';
@@ -32,7 +33,7 @@ interface SelectionHost {
   move: (indices: Selection, offset: Point) => void;
   transform: (frames: ReadonlyMap<number, Frame>) => void;
   edit: (index: number, point?: Point) => void;
-  connect: (objects: SlideObject[]) => void;
+  commitObjects: (objects: SlideObject[]) => void;
 }
 
 interface SelectionTransform {
@@ -137,14 +138,75 @@ export class ObjectSelector {
         document.elementFromPoint(event.clientX, event.clientY)?.closest('.resize-handle, .rotation-handle, .move-edge')) return;
       const hit = this.objectAt(point);
       if (hit < 0) return;
-      this.select(hit);
+      if (!this.selectChild(hit, [], point)) this.select(hit);
       this.host.edit(hit, point);
     });
     window.addEventListener('blur', () => this.cancelGesture());
   }
 
-  get indices() { return this.selection; }
-  get single() { return this.selection.size === 1 ? this.selection.values().next().value : undefined; }
+  private child?: { index: number; path: number[] };
+  private readonly empty = new Set<number>();
+
+  // Commands that only work on top-level objects must never target the parent by accident.
+  get indices() { return this.child ? this.empty : this.selection; }
+  get member() { return this.child; }
+
+  private get target() {
+    if (!this.child) return;
+    const root = this.host.slide()?.objects[this.child.index];
+    if (root) return groupTarget(root, this.child.path);
+  }
+
+  selectChild(index: number, path: number[], point?: Point) {
+    const slide = this.host.slide();
+    const root = slide?.objects[index];
+    if (!slide || !root || !editableObject(slide, root)) return false;
+    const target = groupTarget(root, path, point);
+    if (!target) return false;
+    this.cancelGesture();
+    this.update(new Set([index]), { index, path: target.path });
+    return true;
+  }
+
+  private local(point: Point): Point {
+    const target = this.target;
+    if (!target) return point;
+    const p = target.matrix.inverse().transformPoint({ x: point[0], y: point[1] });
+    return [p.x, p.y];
+  }
+
+  private changeChild(objects: SlideObject[], frame: Frame) {
+    const target = this.target;
+    if (!target || !this.child) return objects;
+    const next = objectWithFrame(target.object, frame);
+    if (next === target.object) return objects;
+    const updated = objects.slice();
+    updated[this.child.index] = replaceNested(target.root, target.path, next);
+    return updated;
+  }
+
+  private transform(frames: ReadonlyMap<number, Frame>) {
+    if (!this.child) return this.host.transform(frames);
+    const frame = frames.get(this.child.index);
+    const objects = this.host.slide()?.objects;
+    if (!objects || !frame) return;
+    const updated = this.changeChild(objects, frame);
+    if (updated !== objects) this.host.commitObjects(updated);
+  }
+
+  nudge(offset: Point) {
+    if (!this.child) return this.host.move(this.selection, offset);
+    const [x, y] = this.local([0, 0]);
+    const [u, v] = this.local(offset);
+    this.move([u - x, v - y]);
+  }
+
+  private move(offset: Point) {
+    if (!this.child) return this.host.move(this.selection, offset);
+    const target = this.target;
+    if (target) this.transform(new Map([[this.child.index, displaceObject(target.object, offset).frame]]));
+  }
+  get single() { return !this.child && this.selection.size === 1 ? this.selection.values().next().value : undefined; }
 
   contextTarget(event: MouseEvent) {
     const point = this.point(event);
@@ -187,7 +249,7 @@ export class ObjectSelector {
   rotate(angle: number) {
     this.cancelGesture();
     const selection = this.selectionTransform();
-    if (selection) this.host.transform(rotateFrames(selection.initial, frameCenter(selection.target), angle));
+    if (selection) this.transform(rotateFrames(selection.initial, frameCenter(selection.target), angle));
   }
 
   clear() {
@@ -199,7 +261,7 @@ export class ObjectSelector {
     if (!this.gesture) return false;
     const { before } = this.gesture;
     this.finishGesture();
-    this.update(before);
+    this.update(before, this.child);
     return true;
   }
 
@@ -211,6 +273,13 @@ export class ObjectSelector {
     const gesture = this.gesture;
     if (gesture?.mode === 'endpoint') return objects.map((o, index) => index === gesture.index ? gesture.preview : o);
     const transformed = gesture?.mode === 'resize' || gesture?.mode === 'rotate' ? gesture.frames : undefined;
+    if (this.child) {
+      const frame = transformed?.get(this.child.index);
+      if (frame) return this.changeChild(objects, frame);
+      const target = this.target;
+      return target && gesture?.mode === 'move' && gesture.moved
+        ? this.changeChild(objects, displaceObject(target.object, gesture.offset).frame) : objects;
+    }
     if (transformed) return objects.map((object, index) => {
       const frame = transformed.get(index);
       return frame ? objectWithFrame(object, frame) : object;
@@ -250,7 +319,7 @@ export class ObjectSelector {
     let position = 0;
     if (!line && slide && scaleX && scaleY) {
       for (const index of this.selection) {
-        const frame = transformed?.get(index) ?? slide.objects[index]?.frame;
+        const frame = transformed?.get(index) ?? (this.child ? this.target?.object.frame : slide.objects[index]?.frame);
         if (!frame) continue;
         frames.push(frame);
         let item = outlines.children[position] as HTMLElement | undefined;
@@ -263,7 +332,7 @@ export class ObjectSelector {
         item.style.top = `${(frame.y + (offset?.[1] ?? 0)) * scaleY}px`;
         item.style.width = `${Math.max(2, frame.width * scaleX)}px`;
         item.style.height = `${Math.max(2, frame.height * scaleY)}px`;
-        item.style.transform = `rotate(${frame.rotation}rad)`;
+        this.position(item, frame, offset ?? [0, 0], scaleX, scaleY);
         position++;
       }
     }
@@ -283,6 +352,26 @@ export class ObjectSelector {
     }
   }
 
+  private position(element: HTMLElement, frame: Frame, [dx, dy]: Point, sx: number, sy: number) {
+    const target = this.target;
+    if (!target) {
+      element.style.transform = `rotate(${frame.rotation}rad)`;
+      return;
+    }
+    // Normalize the two axes separately so even a stretched group keeps usable handles.
+    const world = new DOMMatrix().scale(sx, sy).multiply(target.matrix)
+      .translate(frame.x + dx + frame.width / 2, frame.y + dy + frame.height / 2)
+      .rotate(frame.rotation * 180 / Math.PI);
+    const { a, b, c, d, e, f } = world;
+    const u = Math.hypot(a, b), v = Math.hypot(c, d);
+    const min = element === this.surface.handles ? 18 : 2;
+    const w = Math.max(min, frame.width * u), h = Math.max(min, frame.height * v);
+    Object.assign(element.style, {
+      left: e - w / 2 + 'px', top: f - h / 2 + 'px', width: w + 'px', height: h + 'px',
+      transform: `matrix(${a/u},${b/u},${c/v},${d/v},0,0)`,
+    });
+  }
+
   private drawHandles(frame: Frame | undefined, multiple: boolean, [x, y]: Point, scaleX: number, scaleY: number, rotating: boolean) {
     const { handles, angleLabel } = this.surface;
     handles.hidden = !frame;
@@ -296,7 +385,7 @@ export class ObjectSelector {
     handles.style.top = `${(frame.y + y) * scaleY + (naturalHeight - height) / 2}px`;
     handles.style.width = `${width}px`;
     handles.style.height = `${height}px`;
-    handles.style.transform = `rotate(${frame.rotation}rad)`;
+    this.position(handles, frame, [x, y], scaleX, scaleY);
     handles.toggleAttribute('data-multiple', multiple);
     if (rotating) {
       const degrees = Math.round(rotationAngle(frame.rotation) * 1800 / Math.PI) / 10 % 360;
@@ -314,7 +403,7 @@ export class ObjectSelector {
     const slide = this.host.slide();
     const initial = new Map<number, Frame>();
     for (const index of this.selection) {
-      const frame = slide?.objects[index]?.frame;
+      const frame = this.child ? this.target?.object.frame : slide?.objects[index]?.frame;
       if (frame) initial.set(index, frame);
     }
     const target = selectionFrame(initial.values());
@@ -339,7 +428,7 @@ export class ObjectSelector {
     const resize = this.selectionTransform();
     if (!resize) return;
     const offset = rotatePoint(offsets[event.key], resize.target.rotation);
-    this.host.transform(resizeFrames(resize.initial, resize.target, handle, offset, event.shiftKey || this.surface.lockRatio.checked));
+    this.transform(resizeFrames(resize.initial, resize.target, handle, offset, event.shiftKey || this.surface.lockRatio.checked));
   }
 
   private rotationKey(event: KeyboardEvent) {
@@ -357,8 +446,9 @@ export class ObjectSelector {
     this.rotate(event.key === 'ArrowLeft' ? -step : step);
   }
 
-  private update(selection: Selection) {
-    const changed = selection.size !== this.selection.size || Array.from(selection).some((index) => !this.selection.has(index));
+  private update(selection: Selection, child?: { index: number; path: number[] }) {
+    const changed = child !== this.child || selection.size !== this.selection.size || Array.from(selection).some((index) => !this.selection.has(index));
+    this.child = child;
     this.selection = selection;
     this.draw();
     if (changed) this.host.changed();
@@ -381,6 +471,7 @@ export class ObjectSelector {
       const object = slide.objects[index];
       if (!editableObject(slide, object)) continue;
       if (isConnector(object) ? hitsConnector(object, point, Math.max(...tolerance)) : hits(object.frame, point, tolerance)) return index;
+      if (object.kind === 'group' && groupTarget(object, [], point)) return index;
     }
     return -1;
   }
@@ -398,6 +489,7 @@ export class ObjectSelector {
     if (control) {
       const selection = this.selectionTransform();
       if (!selection) return;
+      drag.start = this.local(start);
       if (control.dataset.endpoint !== undefined) {
         const objects = withKeys(this.host.slide()!.objects);
         const index = this.single!;
@@ -414,7 +506,7 @@ export class ObjectSelector {
       } else if (control === this.surface.rotationHandle) {
         const pivot = frameCenter(selection.target);
         this.gesture = { ...drag, ...selection, mode: 'rotate', pivot, total: 0, angle: 0,
-          previousAngle: Math.atan2(start[1] - pivot[1], start[0] - pivot[0]) };
+          previousAngle: Math.atan2(drag.start[1] - pivot[1], drag.start[0] - pivot[0]) };
       } else if (control.dataset.resizeHandle !== undefined) {
         this.gesture = { ...drag, ...selection, mode: 'resize', handle: resizeHandles[Number(control.dataset.resizeHandle)] };
       } else this.gesture = { ...drag, mode: 'move', offset: [0, 0] };
@@ -431,9 +523,16 @@ export class ObjectSelector {
       if (event.ctrlKey) event.preventDefault();
       return;
     }
+    if (hit >= 0 && this.child && before.has(hit) && this.selectChild(hit, [], start)) {
+      drag.start = this.local(start);
+      this.gesture = { ...drag, mode: 'move', offset: [0, 0] };
+      canvas.setPointerCapture(event.pointerId);
+      return;
+    }
+    if (this.child) this.update(new Set());
     this.gesture = hit >= 0 ? { ...drag, mode: 'move', hit, offset: [0, 0] } : { ...drag, mode: 'marquee', extend };
     canvas.setPointerCapture(event.pointerId);
-    if (hit >= 0 && !before.has(hit)) this.update(new Set([hit]));
+    if (hit >= 0 && !this.selection.has(hit)) this.update(new Set([hit]));
     else if (hit < 0 && !extend) this.update(new Set());
   }
 
@@ -460,6 +559,7 @@ export class ObjectSelector {
       this.host.repaint();
       return;
     }
+    if (this.child) point = this.local(point);
     if (gesture.mode === 'rotate') {
       const [x, y] = gesture.pivot;
       const [dx, dy] = [point[0] - x, point[1] - y];
@@ -485,10 +585,10 @@ export class ObjectSelector {
       gesture.offset = constrained ? Math.abs(x) >= Math.abs(y) ? [x, 0] : [0, y] : offset;
       const slide = this.host.slide(), size = this.host.size();
       gesture.guides = undefined;
-      if (slide && size && !bypass && this.surface.snap.checked) {
+      if (!this.child && slide && size && !bypass && this.surface.snap.checked) {
         const target = this.selectionTransform()?.target;
         if (target) {
-          const others = slide.objects.flatMap((object, index) => this.selection.has(index) ? [] : [object.frame]);
+          const others = slide.objects.flatMap((object, index) => object.hidden || this.selection.has(index) ? [] : [object.frame]);
           const { clientWidth, clientHeight } = this.surface.canvas;
           const tolerance: Point = [constrained && Math.abs(x) < Math.abs(y) ? 0 : 5 * size.width / clientWidth,
             constrained && Math.abs(x) >= Math.abs(y) ? 0 : 5 * size.height / clientHeight];
@@ -529,13 +629,16 @@ export class ObjectSelector {
     if (gesture.mode === 'endpoint') {
       if (gesture.line !== gesture.preview) {
         gesture.objects[gesture.index] = gesture.preview;
-        this.host.connect(gesture.objects);
+        this.host.commitObjects(gesture.objects);
       }
     } else if (gesture.mode === 'resize' || gesture.mode === 'rotate') {
-      if (gesture.frames) this.host.transform(gesture.frames);
+      if (gesture.frames) this.transform(gesture.frames);
     } else if (gesture.mode === 'move') {
-      if (gesture.moved) this.host.move(this.selection, gesture.offset);
-      else if (gesture.hit !== undefined) this.update(new Set([gesture.hit]));
+      if (gesture.moved) this.move(gesture.offset);
+      else if (gesture.hit !== undefined) {
+        const { hit, before, start } = gesture;
+        if (before.size !== 1 || !before.has(hit) || !this.selectChild(hit, [], start)) this.update(new Set([hit]));
+      }
     }
   }
 

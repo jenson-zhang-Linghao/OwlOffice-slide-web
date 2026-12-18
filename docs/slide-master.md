@@ -75,7 +75,7 @@
 | [占位符](https://support.microsoft.com/zh-cn/powerpoint/add-edit-or-remove-a-placeholder-on-a-slide-layout) | 可在版式上增删占位符、调整大小和位置、设置提示文字 | 可增删、移动、缩放标题、副标题、正文和图片占位符，并同步到关联页。支持编辑和重置提示文字，可按母版设置九级正文样式 |
 | [主题](https://support.microsoft.com/zh-cn/powerpoint/create-your-own-theme-in-powerpoint)与[多母版](https://support.microsoft.com/zh-cn/powerpoint/use-multiple-slide-masters-in-one-presentation) | 可为同一文件插入多个母版，定制主题色、字体和效果 | 支持新建、复制、重命名、删除母版和批量切换，可单独设置字体和 12 个主题色。尚无主题效果编辑 |
 | [日期、页脚与页码](https://support.microsoft.com/zh-cn/powerpoint/troubleshoot-footers-in-powerpoint) | 可在母版和版式中管理页脚元素的位置与显示 | 支持按母版或版式设置日期、页脚和编号，调整位置并排除标题页。尚无自动日期格式选择和起始编号编辑 |
-| [模板复用](https://support.microsoft.com/zh-cn/powerpoint/create-and-save-a-powerpoint-template) | 支持保存为 PowerPoint 模板 | 当前保存为 PPTX，旧版 PPT 只读，尚无 POTX 导出 |
+| [模板复用](https://support.microsoft.com/zh-cn/powerpoint/create-and-save-a-powerpoint-template) | 支持保存为 PowerPoint 模板 | PPT 和 PPTX 按原格式保存，母版编辑仅支持 PPTX，尚无 POTX 导出 |
 
 ## 建议开发顺序
 

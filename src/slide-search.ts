@@ -29,6 +29,7 @@ export function findText(deck: Presentation, query: string, exactCase: boolean, 
       }
     };
     const visit = (object: SlideObject, index: number, allow: boolean) => {
+      if (object.hidden) return;
       const writable = allow && editableObject(slide, object);
       if (object.kind === 'shape') search(object, object.text, index, writable && Boolean(object.editableText));
       if (object.kind === 'table') for (const cell of object.cells) search(object, cell.text, index, writable && Boolean(cell.editableText));

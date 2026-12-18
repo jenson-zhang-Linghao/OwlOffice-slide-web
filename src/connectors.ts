@@ -78,7 +78,7 @@ export function createConnector(deck: Presentation, targets: SlideObject[], geom
 export function dragEndpoint(line: Connector, end: 0 | 1, point: Point, objects: SlideObject[], tolerance: number): Connector {
   const points = endpoints(line);
   let closest: Port | undefined;
-  if (tolerance > 0) for (const object of objects) for (const port of ports(object)) {
+  if (tolerance > 0) for (const object of objects) for (const port of object.hidden ? [] : ports(object)) {
     const d = distance(point, port.point);
     if (d <= tolerance) { tolerance = d; closest = port; }
   }

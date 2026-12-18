@@ -52,10 +52,28 @@ export function chartRows(chart: Chart): string[][] {
 
 export function withChartRows(chart: ChartObject, rows: string[][], removed?: { row?: number; col?: number }): ChartObject {
   const count = rows.length - 1, width = rows[0].length - 1;
+  if (width !== chart.series.length || count !== chart.categories.length) {
+    if (chart.graphSource) throw new Error(t('Microsoft Graph 图表只能修改现有单元格。'));
+    if (chart.excelSource) throw new Error(t('粘贴范围超出 Excel 图表的原始数据区域。'));
+  }
+  if (chart.excelSource) {
+    const previous = chartRows(chart);
+    if (chart.excelSource.locked.some((line, r) => line.some((locked, c) => locked && previous[r][c] !== rows[r][c])))
+      throw new Error(t('选区包含只读单元格，未修改数据。'));
+  }
+  function header(value: string, original?: string) {
+    if ((chart.graphSource || chart.excelSource) && value === original) return original;
+    const name = value?.trim();
+    if (chart.excelSource && (name.length > 32767 || /[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(name)))
+      throw new Error(t('Excel 图表名称包含无效字符或过长。'));
+    if (chart.graphSource && name?.length > 255)
+      throw new Error(t('Microsoft Graph 的类别和系列名称最多为 255 个字符。'));
+    return name;
+  }
   if (width < 1 || count < 1 || width > chartLimits.series || count > chartLimits.categories)
     throw new Error(t('请保留 1 至 500 个类别、1 至 32 个系列。'));
   if (circular(chart) && width !== 1) throw new Error(t('饼图和圆环图仅支持一个系列。'));
-  const categories = rows.slice(1).map((row, i) => row[0]?.trim() || t('类别 ') + (i + 1));
+  const categories = rows.slice(1).map((row, i) => header(row[0], chart.categories[i]) || t('类别 ') + (i + 1));
   const series = rows[0].slice(1).map((label, i) => {
     const old = chart.series[removed?.col && i >= removed.col - 1 ? i + 1 : i];
     const values = rows.slice(1).map((row, r) => {
@@ -68,7 +86,7 @@ export function withChartRows(chart: ChartObject, rows: string[][], removed?: { 
     });
     const pointColors = old?.pointColors.slice() ?? [];
     if (removed?.row) pointColors.splice(removed.row - 1, 1);
-    return { name: label.trim() || t('系列 ') + (i + 1), values, pointColors: pointColors.slice(0, count),
+    return { name: header(label, old?.name) || t('系列 ') + (i + 1), values, pointColors: pointColors.slice(0, count),
       color: old?.color ?? chart.palette[i % chart.palette.length], markers: old?.markers ?? true, drawLine: old?.drawLine ?? true };
   });
   if (!series.some(s => s.values.some(v => v !== null))) throw new Error(t('请至少保留一个数值。'));

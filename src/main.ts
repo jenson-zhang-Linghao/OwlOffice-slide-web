@@ -1,4 +1,4 @@
-import { browserPicker, PptxDestination, pptxMime } from './save';
+import { browserPicker, PptxDestination, writePresentation } from './save';
 import { exportName } from './slide-export';
 import type { SlideHost } from './library';
 import { allowsEditing, initialMode } from './browse';
@@ -35,6 +35,7 @@ import { HomeDrawingTools, bindRibbonPopover, compactShape, shapeNames, vertical
 import { TextPainter } from './text-painter';
 import { HomeTextTools, type TextFormatting } from './home-text';
 import { readPictureFile } from './image';
+import { nestedShape, replaceNested } from './group-target';
 import { InlineTextEditor } from './inline-text';
 import { displaceObject, ObjectSelector } from './object-selection';
 import { ObjectContextMenu, type ObjectAction } from './object-menu';
@@ -47,10 +48,10 @@ import { rotationStep } from './object-rotation';
 import { SearchPane } from './search-pane';
 import { replaceMatches } from './slide-search';
 import { SlideRail } from './slide-rail';
-import { changeSection, deleteSlides, dropSlides, insertCopies, range, stepSlides, type SectionAction, type SlideChange } from './slide-batch';
+import { changeSection, deleteSlides, dropSlides, insertCopies, newGuid, range, stepSlides, type SectionAction, type SlideChange } from './slide-batch';
 import { bindThumbnailOrder } from './thumbnail-order';
 import { alignFrames, canAlign, type Alignment } from './align';
-import { availableLayerMoves, canGroup, canUngroup, groupObjects, moveLayers, ungroupObjects, type LayerMove } from './arrange';
+import { availableLayerMoves, dropLayers, canGroup, canUngroup, groupObjects, moveLayers, ungroupObjects, type LayerMove } from './arrange';
 
 function byId<T extends HTMLElement = HTMLElement>(id: string): T {
   return document.getElementById(id) as T;
@@ -136,13 +137,37 @@ const selector = new ObjectSelector({
 }, {
   slide: editableSlide, size: () => deck, changed: syncEditorControls, repaint: schedulePaint,
   move: moveObjects, transform: transformObjects, edit: beginText,
-  connect: objects => {
+  commitObjects: objects => {
     const slide = editableSlide();
     if (slide) replaceCurrentSlide({ ...slide, objects });
   },
 });
 const selectionPane = new SelectionPane(pane, byId<HTMLUListElement>('selection-list'), byId('selection-empty'),
-  (index, extend) => selector.select(index, extend), openPaneObjectMenu);
+  (index, extend) => selector.select(index, extend), openPaneObjectMenu,
+  (index, patch) => {
+    inlineText.finish();
+    const slide = editableSlide();
+    if (!slide || !slide.objects[index]) return;
+    const objects = slide.objects.slice();
+    objects[index] = { ...objects[index], ...patch };
+    replaceCurrentSlide({ ...slide, objects }, new Set(selector.indices));
+  },
+  (from, to, above) => {
+    inlineText.finish();
+    const slide = editableSlide();
+    if (!slide) return;
+    const indices = selector.indices.has(from) ? selector.indices : new Set([from]);
+    const result = dropLayers(slide, indices, to, above);
+    if (result) replaceCurrentSlide({ ...slide, objects: result.objects }, result.selection);
+  },
+  (index, path, selectOnly) => {
+    inlineText.finish();
+    const object = editableSlide()?.objects[index];
+    if (object?.kind !== 'group') return;
+    if (!selector.selectChild(index, path)) return;
+    if (selectOnly) canvas.focus({ preventScroll: true });
+    else inlineText.beginGroup(index, object, path);
+  });
 const inlineText = new InlineTextEditor(paper, canvas, byId<HTMLCanvasElement>('text-overlay'),
   byId<HTMLTextAreaElement>('text-input'), {
     size: () => deck, commit: commitText, repaint: schedulePaint, history: changeHistory,
@@ -180,6 +205,7 @@ const homeText = new HomeTextTools(byId('panel-home'), {
   format: formatSelectedText, clipboard: (action) => {
     if (inlineText.active) void inlineText.clipboard(action);
     else if (editingSlides()) changeSlides(action);
+    else if (action === 'paste') void pasteSystem();
     else objectClipboard(action);
   },
   refocus: () => inlineText.refocus(),
@@ -237,6 +263,9 @@ const review = new ReviewTools({
 });
 const files = new FileMenu({
   embedded: !!host, browsing: () => browsing,
+  saveTarget: () => host?.options.onSave ? { kind: 'app' } :
+    browserPicker() ? { kind: 'file', name: destination.name } : { kind: 'download' },
+  saveAs: () => saveFromUI(true),
   deck: () => deck, page: () => page, error: showError, download,
   prepare: () => {
     inlineText.finish();
@@ -451,12 +480,17 @@ async function load(source: Promise<ArrayBuffer>, filename: string, draft?: Draf
     const [data] = await Promise.all([source, files.flush()]);
     if (version !== loadVersion) return;
     const detected = presentationFormat(data);
-    const editable = detected === 'pptx' ? await readPptxDocument(data) : undefined;
-    const result = editable?.presentation ?? await (await import('./legacy/ppt')).readPpt(data);
+    const editable = detected === 'pptx' ? await readPptxDocument(data)
+      : await (await import('./legacy/ppt')).readPptDocument(data);
+    const result = editable.presentation;
     if (version !== loadVersion) return;
     filename = presentationName(filename, detected);
     format = detected;
-    browsing = requestedBrowse || format === 'ppt';
+    const presets = editable.source.legacy?.presets;
+    for (const button of document.querySelectorAll<HTMLButtonElement>('[data-insert-shape]')) {
+      button.disabled = !!presets && !presets.has(button.dataset.insertShape!);
+    }
+    browsing = requestedBrowse;
     syncBrowseBar();
     if (browsing) {
       selectionPane.open = false;
@@ -465,8 +499,8 @@ async function load(source: Promise<ArrayBuffer>, filename: string, draft?: Draf
     }
     review.sync(undefined, -1, false);
     notesSession = undefined;
-    editor = editable && new EditSession(result, editable.source);
-    deck = editor?.document ?? result;
+    editor = new EditSession(result, editable.source);
+    deck = editor.document;
     destination = new PptxDestination();
     files.opened(editor, filename, draft);
     search.close();
@@ -543,10 +577,15 @@ function editableSlide() {
 }
 
 function canInsertSlide() {
-  return Boolean(editor?.source.masterPart || editor?.source.blankLayout);
+  return Boolean(editor?.source.legacy || editor?.source.masterPart || editor?.source.blankLayout);
 }
 
 function selectedTextShapes(slide: EditableSlide) {
+  const child = selector.member;
+  if (child) {
+    const object = nestedShape(slide.objects[child.index], child.path);
+    return object?.editableText ? [{ index: child.index, object }] : [];
+  }
   return [...selector.indices].flatMap((index) => {
     const object = slide.objects[index];
     return object?.kind === 'shape' && object.editableText && editableObject(slide, object) ? [{ index, object }] : [];
@@ -558,7 +597,7 @@ function textShapeStyles(object: SlideObject & Shape) {
 }
 
 function editingSlides() {
-  return Boolean(!masterMode && canEdit() && !selector.indices.size && !inlineText.active &&
+  return Boolean(!masterMode && canEdit() && !selector.indices.size && !selector.member && !inlineText.active &&
     (rail.selected.length > 1 || thumbnails.contains(document.activeElement)));
 }
 
@@ -574,7 +613,7 @@ function syncHomeText() {
   textPainter.sync(styles?.runs[0]);
   homeText.sync(styles, editingSlides()
     ? { cut: slideActions(page).delete, copy: true, paste: Boolean(editor?.slideClipboard?.length) }
-    : { cut: selectedContent, copy: selectedContent, paste: active || Boolean(slide && editor?.objectClipboard?.length) }, slide?.fontPalette);
+    : { cut: selectedContent, copy: selectedContent, paste: active || Boolean(slide && (editor?.objectClipboard?.length || typeof navigator.clipboard?.read === 'function')) }, slide?.fontPalette);
 }
 
 function formatSelectedText(style: TextFormatting) {
@@ -587,8 +626,12 @@ function formatSelectedText(style: TextFormatting) {
   const selected = selectedTextShapes(slide);
   if (!selected.length) return;
   const objects = slide.objects.slice();
-  for (const { index, object } of selected) objects[index] = editObjectText(object, { ...style, start: 0, end: objectText(object).length });
-  replaceCurrentSlide({ ...slide, objects }, selector.indices);
+  const child = selector.member;
+  for (const { index, object } of selected) {
+    const edited = editObjectText(object, { ...style, start: 0, end: objectText(object).length });
+    objects[index] = child ? replaceNested(objects[index], child.path, edited) : edited;
+  }
+  replaceCurrentSlide({ ...slide, objects }, child ? undefined : selector.indices);
 }
 
 function syncEditorControls() {
@@ -621,7 +664,7 @@ function syncEditorControls() {
     'add-slide': enabled && canInsertSlide(),
     'duplicate-current-slide': enabled && !masterMode,
     'delete-slide': enabled && !masterMode && (deck?.slides.length ?? 0) > rail.selected.length,
-    sections: enabled && !masterMode,
+    sections: enabled && !masterMode && format !== 'ppt',
     'insert-connector': enabled,
     'insert-table': enabled,
     'insert-chart': enabled,
@@ -630,10 +673,10 @@ function syncEditorControls() {
     'home-insert-picture': enabled,
     'insert-picture': enabled,
     'insert-shape': enabled,
-    'edit-text': enabled && (selected?.kind === 'table' ? cellAt(selected) >= 0 : selected?.kind === 'shape' && Boolean(selected.editableText)),
+    'edit-text': enabled && (selector.member ? !!slide && !!selectedTextShapes(slide).length : selected?.kind === 'table' ? cellAt(selected) >= 0 : selected?.kind === 'shape' && Boolean(selected.editableText)),
     'delete-object': count > 0,
-    'rotate-left': count > 0,
-    'rotate-right': count > 0,
+    'rotate-left': count > 0 || !!selector.member,
+    'rotate-right': count > 0 || !!selector.member,
     'arrange-toggle': enabled,
     'toggle-selection-pane': enabled,
     'select-all-objects': Boolean(slide?.objects.some((item) => editableObject(slide, item))),
@@ -644,7 +687,7 @@ function syncEditorControls() {
   if (crop.index !== undefined && (!enabled || single !== crop.index)) crop.finish(false);
   formatTools.sync(selected, count);
   tableTools.sync(single, selected);
-  chartTools.sync(selected);
+  chartTools.sync(selected, format === 'ppt');
   review.sync(!masterMode ? deck?.slides : undefined, page, enabled && !masterMode, browsing && !loading);
   syncAlignment(count);
   search.sync(deck, enabled);
@@ -681,7 +724,7 @@ function syncEditorControls() {
   const actions = objectArrangements(slide);
   for (const button of arrangeButtons) button.disabled = !actions[button.dataset.arrange as ArrangeAction];
   if (!enabled && arrangeMenu.matches(':popover-open')) arrangeMenu.hidePopover();
-  selectionPane.sync(slide, selector.indices);
+  selectionPane.sync(slide, selector.indices, selector.member);
   byId('toggle-selection-pane').setAttribute('aria-expanded', String(!pane.hidden));
   const status = byId('selection-status');
   const label = count ? t("已选 {0} 项", count) : rail.selected.length > 1 ? t("已选 {0} 张幻灯片", rail.selected.length) : '';
@@ -934,7 +977,56 @@ function pasteObjects(copies: SlideObject[], offset: number, point?: Point) {
   canvas.focus({ preventScroll: true });
 }
 
-function objectClipboard(action: 'cut' | 'copy' | 'paste' | 'duplicate', point?: Point) {
+let clipMarker = '';
+function pastePlainText(value: string) {
+  const slide = editableSlide();
+  const text = value.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '');
+  if (slide && deck && text) insertObject(slide, editObjectText(createTextBox(deck, slide), { start: 0, end: 0, text }));
+}
+
+async function pasteSystem(point?: Point) {
+  const slide = editableSlide();
+  if (!slide) return;
+  try {
+    const items = await navigator.clipboard.read();
+    for (const item of items) {
+      const type = item.types.find(t => t === 'image/png' || t === 'image/jpeg');
+      if (!type) continue;
+      const file = new File([await item.getType(type)], type === 'image/png' ? 'image.png' : 'image.jpg', { type });
+      if (editableSlide() === slide) await insertPicture(file);
+      return;
+    }
+    for (const item of items) {
+      if (item.types.includes('text/html') && clipMarker && editor?.objectClipboard?.length &&
+          (await (await item.getType('text/html')).text()).includes(clipMarker)) break;
+      if (item.types.includes('text/plain')) {
+        const text = await (await item.getType('text/plain')).text();
+        if (editableSlide() === slide) pastePlainText(text);
+        return;
+      }
+    }
+  } catch { /* Browsers may only allow reading through the paste event. */ }
+  if (editableSlide() === slide && !objectClipboard('paste', point)) showError(t('请在画布上按 Ctrl/⌘ + V 粘贴。'));
+}
+
+function canvasClipboard(event: ClipboardEvent) {
+  if (!canEdit() || event.defaultPrevented || !event.clipboardData || inlineText.active ||
+    !(event.target instanceof Node) || (event.target instanceof Element &&
+      event.target.closest('input, textarea, select, [contenteditable=true], dialog')) ||
+    !(paper.contains(event.target) || pane.contains(event.target) || event.target === document.body)) return;
+  const data = event.clipboardData;
+  if (event.type === 'paste') {
+    const file = Array.from(data.files).find(f => /^image\/(png|jpeg)$/.test(f.type));
+    if (file) void insertPicture(file);
+    else if (clipMarker && editor?.objectClipboard?.length && data.getData('text/html').includes(clipMarker)) objectClipboard('paste');
+    else if (data.getData('text/plain')) pastePlainText(data.getData('text/plain'));
+    else if (!objectClipboard('paste')) return;
+  } else if (!objectClipboard(event.type === 'cut' ? 'cut' : 'copy', undefined, data)) return;
+  event.preventDefault();
+}
+for (const type of ['copy', 'cut', 'paste'] as const) document.addEventListener(type, canvasClipboard);
+
+function objectClipboard(action: 'cut' | 'copy' | 'paste' | 'duplicate', point?: Point, data?: DataTransfer) {
   inlineText.finish();
   const slide = editableSlide();
   if (!slide || !editor) return false;
@@ -947,6 +1039,20 @@ function objectClipboard(action: 'cut' | 'copy' | 'paste' | 'duplicate', point?:
     if (action === 'duplicate') pasteObjects(copies, 16);
     else {
       editor.objectClipboard = copies;
+      clipMarker = 'owl-' + newGuid().slice(1, -1);
+      const text = copies.map(o => o.kind === 'shape' ? objectText(o) : o.layerName || o.name || '').join('\n');
+      const span = document.createElement('span');
+      span.dataset.owl = clipMarker;
+      span.textContent = text || '\u200b';
+      if (data) {
+        data.setData('text/plain', text);
+        data.setData('text/html', span.outerHTML);
+      } else if (navigator.clipboard?.write && typeof ClipboardItem !== 'undefined') {
+        void navigator.clipboard.write([new ClipboardItem({
+          'text/plain': new Blob([text], { type: 'text/plain' }),
+          'text/html': new Blob([span.outerHTML], { type: 'text/html' }),
+        })]).catch(() => { /* The in-document clipboard remains available. */ });
+      }
       editor.objectPasteCount = action === 'cut' ? -1 : 0;
       if (action === 'cut') deleteObjects();
       else syncHomeText();
@@ -960,7 +1066,8 @@ function runObjectAction(action: ObjectAction) {
   if (!slide) return;
   switch (action) {
     case 'cut': case 'copy': case 'paste': case 'duplicate':
-      objectClipboard(action, action === 'paste' ? objectPastePoint : undefined);
+      if (action === 'paste') void pasteSystem(objectPastePoint);
+      else objectClipboard(action);
       break;
     case 'edit':
       if (selector.single !== undefined) beginText(selector.single);
@@ -1007,7 +1114,7 @@ function openObjectMenu(x: number, y: number, anchor: HTMLElement, index?: numbe
   objectPastePoint = selected ? undefined : point;
   objectMenu.open(x, y, anchor, selected, {
     ...objectArrangements(slide),
-    cut: selected, copy: selected, paste: Boolean(editor?.objectClipboard?.length), duplicate: selected, delete: selected,
+    cut: selected, copy: selected, paste: Boolean(editor?.objectClipboard?.length || typeof navigator.clipboard?.read === 'function'), duplicate: selected, delete: selected,
     format: selected, 'flip-x': selected, 'flip-y': selected, replace: object?.kind === 'picture', crop: canCrop(object),
     'rotate-left': selected, 'rotate-right': selected, edit: object?.kind === 'table' ? cellAt(object) >= 0 : object?.kind === 'shape' && Boolean(object.editableText),
     'text-box': true, 'select-all': slide.objects.some((item) => editableObject(slide, item)), pane: true,
@@ -1041,7 +1148,7 @@ function slideActions(index: number | undefined): Record<SlideAction, boolean> {
     add: canEdit() && canInsertSlide(), duplicate: edit, delete: edit && count > indices.length,
     cut: edit && count > indices.length, copy: edit, paste: canEdit() && Boolean(editor?.slideClipboard?.length),
     up: edit && indices[0] > 0, down: edit && indices.at(-1)! < count - 1, hide: edit, present: hasSlide && !loading && !masterMode,
-    'add-section': edit && (!section || deck?.slides[index - 1]?.section?.id === section.id),
+    'add-section': edit && format !== 'ppt' && (!section || deck?.slides[index - 1]?.section?.id === section.id),
     'rename-section': edit && Boolean(section), 'remove-section': edit && Boolean(section),
     'remove-sections': edit && Boolean(section),
   };
@@ -1416,7 +1523,7 @@ function changeSlides(action: Exclude<SlideAction, 'present'>, index = page) {
         ?? layouts.find(item => item.part === blankLayout);
       const next = slides.slice();
       const inserted = blank ? slideFromLayout(blank) :
-        { name: t('空白幻灯片'), fontPalette: slide.fontPalette, objects: [], omitted: 0 };
+        { name: t('空白幻灯片'), commentsLocked: !!editor.source.legacy, fontPalette: slide.fontPalette, objects: [], omitted: 0 };
       next.splice(index + 1, 0, { ...inserted, section: slide.section });
       return applySlides({ slides: next, selected: [index + 1] });
     }
@@ -1494,7 +1601,13 @@ function beginText(index: number, point?: Point) {
     inlineText.begin(slide.objects.length, createTextBox(deck, slide), true);
   } else {
     const object = slide.objects[index];
-    if (object?.kind === 'picture') {
+    if (!object || !editableObject(slide, object)) return;
+    if (object.kind === 'group' && (point || selector.member)) {
+      if (selector.member) inlineText.beginGroup(index, object, selector.member.path, point);
+      else inlineText.beginGroup(index, object, [], point);
+      return;
+    }
+    if (object.kind === 'picture') {
       if (canCrop(object)) editPhoto('crop');
       else selectTab(byId<HTMLButtonElement>('tab-format'));
       return;
@@ -1518,37 +1631,46 @@ function beginText(index: number, point?: Point) {
 }
 
 function handleObjectKey(event: KeyboardEvent) {
+  const child = selector.member;
   if (event.key === 'Escape') {
-    if (!selector.cancelGesture()) selector.clear();
-  } else if (event.key === 'Delete' || event.key === 'Backspace') deleteObjects();
+    if (!selector.cancelGesture()) {
+      if (child) selector.select(child.index);
+      else selector.clear();
+    }
+  } else if (event.key === 'Delete' || event.key === 'Backspace') {
+    if (!child) deleteObjects();
+  }
   else if (event.key === 'Enter' || event.key === 'F2') {
-    if (selector.single !== undefined) beginText(selector.single);
+    if (child) beginText(child.index);
+    else if (selector.single !== undefined) beginText(selector.single);
   } else {
     const step = event.shiftKey ? 10 : 1;
     const moves: Record<string, Point> = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
     if (!Object.hasOwn(moves, event.key)) return false;
     selector.cancelGesture();
-    moveObjects(selector.indices, moves[event.key]);
+    selector.nudge(moves[event.key]);
   }
   event.preventDefault();
   return true;
 }
 
-async function makePptx(snapshot: EditablePresentation, source: EditSession['source'], name: string) {
-  const { writePptx } = await import('./pptx-write');
-  const blob = await writePptx(snapshot, source);
-  return new File([blob], name, { type: pptxMime });
+async function makePresentation(snapshot: EditablePresentation, source: EditSession['source'], name: string) {
+  const blob = await writePresentation(snapshot, source);
+  return new File([blob], name, { type: blob.type });
 }
 
-async function savePresentation(copy = false, asName?: string): Promise<boolean> {
-  if (!editor || !canEdit() || masterMode) throw new Error('Open an editable PPTX and close Slide Master before saving.');
+async function savePresentation(mode: 'save' | 'saveAs' | 'copy' = 'save', asName?: string): Promise<boolean> {
+  if (!editor || !canEdit() || masterMode) throw new Error('Open an editable presentation and close Slide Master before saving.');
   if (saving) throw new Error('A save is already in progress.');
   if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur();
+  inlineText.finish();
   crop.finish(true);
   const session = editor;
   const { document: snapshot, source } = session;
-  const name = (asName || exportName(byId('filename').textContent ?? '')) + '.pptx';
-  const makeFile = () => makePptx(snapshot, source, name);
+  const name = (asName || exportName(byId('filename').textContent ?? '')) + (source.legacy ? '.ppt' : '.pptx');
+  const makeFile = () => makePresentation(snapshot, source, name);
+  const copy = mode === 'copy';
+  const target = destination;
   const onSave = host?.options.onSave;
   const picker = browserPicker();
   byId('notice').hidden = true;
@@ -1559,16 +1681,18 @@ async function savePresentation(copy = false, asName?: string): Promise<boolean>
     if (!copy && onSave) {
       await onSave(await makeFile());
     } else if (!copy && picker) {
-      if (!await destination.write(name, makeFile, picker)) return false;
+      const written = mode === 'saveAs' ? await target.writeAs(name, makeFile, picker)
+        : await target.write(name, makeFile, picker);
+      if (!written) return false;
     } else {
       downloadBlob(await makeFile(), name);
       downloaded = true;
     }
     // Downloading a copy does not update an existing file or the host's stored document.
-    if (!copy || (!onSave && !destination.name)) {
+    if (!copy) {
       session.saved = snapshot;
-      files.saved(downloaded ? 'downloaded' : 'saved', downloaded ? undefined : destination.name);
-    }
+      if (editor === session) files.saved(downloaded ? 'downloaded' : 'saved', downloaded || onSave ? undefined : target.name);
+    } else if (editor === session) files.feedback(t('下载已开始'));
     return true;
   } finally {
     saving = undefined;
@@ -1576,11 +1700,11 @@ async function savePresentation(copy = false, asName?: string): Promise<boolean>
   }
 }
 
-function saveFromUI() {
+function saveFromUI(saveAs = false) {
   if (masterMode) { void updateDesign('apply'); return; }
   if (!canEdit() || saving) return;
-  void savePresentation().catch(error => {
-    const fallback = t('保存失败，请重试或下载 PPTX 副本。');
+  void savePresentation(saveAs ? 'saveAs' : 'save').catch(error => {
+    const fallback = t('保存失败，请重试或下载副本。');
     showError(error instanceof Error && error.message ? fallback + ' ' + error.message : fallback);
   });
 }
@@ -1588,9 +1712,9 @@ function saveFromUI() {
 async function download(asName?: string) {
   if (!canEdit() || masterMode || saving) return;
   try {
-    await savePresentation(true, asName);
+    await savePresentation('copy', asName);
   } catch (error) {
-    showError(error instanceof Error ? error.message : t('无法生成 PPTX 文件。'));
+    showError(error instanceof Error ? error.message : t('无法生成演示文稿文件。'));
   }
 }
 
@@ -1702,7 +1826,8 @@ function closeArrangeMenu() {
 }
 byId('edit-text').addEventListener('click', () => {
   closeArrangeMenu();
-  if (selector.single !== undefined) beginText(selector.single);
+  const index = selector.member?.index ?? selector.single;
+  if (index !== undefined) beginText(index);
 });
 byId('delete-object').addEventListener('click', () => {
   closeArrangeMenu();
@@ -1913,7 +2038,7 @@ for (const button of slideMenuButtons) {
 }
 byId('undo').addEventListener('click', () => changeHistory(false));
 byId('redo').addEventListener('click', () => changeHistory(true));
-byId('save').addEventListener('click', saveFromUI);
+byId('save').addEventListener('click', () => saveFromUI());
 byId('download').addEventListener('click', () => { void download(); });
 window.addEventListener('beforeunload', (event) => {
   if (host || (!editor?.dirty && !masterMode?.parent.dirty) || (!masterMode && files.currentSaved)) return;
@@ -2047,7 +2172,7 @@ document.addEventListener('keydown', (event) => {
   if (!deck || event.defaultPrevented || event.isComposing ||
       event.target instanceof HTMLSelectElement || event.target instanceof HTMLTextAreaElement) return;
   const input = event.target instanceof HTMLInputElement ? event.target : undefined;
-  if (browsing && !readOnly && format !== 'ppt' && event.key === 'Escape' && !document.fullscreenElement &&
+  if (browsing && !readOnly && event.key === 'Escape' && !document.fullscreenElement &&
       !document.querySelector(':popover-open, dialog[open]')) {
     event.preventDefault();
     if (search.active) search.close();
@@ -2060,13 +2185,14 @@ document.addEventListener('keydown', (event) => {
     event.preventDefault();
     if (selector.cancelGesture()) return;
     if (levelPane.open || masterThemePane.open || footerPane.open) { closeMasterPanes(); return; }
-    if (selector.indices.size) selector.clear();
+    if (selector.member) selector.select(selector.member.index);
+    else if (selector.indices.size) selector.clear();
     else void updateDesign('apply');
     return;
   }
   if (input) return;
   if (event.altKey) {
-    if (canEdit() && selector.indices.size && !event.ctrlKey && !event.metaKey && event.target instanceof Node &&
+    if (canEdit() && (selector.member || selector.indices.size) && !event.ctrlKey && !event.metaKey && event.target instanceof Node &&
       (paper.contains(event.target) || pane.contains(event.target)) && ['ArrowLeft', 'ArrowRight'].includes(event.key)) {
       event.preventDefault();
       selector.rotate(event.key === 'ArrowLeft' ? -rotationStep : rotationStep);
@@ -2075,10 +2201,9 @@ document.addEventListener('keydown', (event) => {
   }
   if (editor && canEdit() && (event.metaKey || event.ctrlKey)) {
     const key = event.key.toLowerCase();
-    const clipboard: Record<string, 'cut' | 'copy' | 'paste' | 'duplicate'> = { x: 'cut', c: 'copy', v: 'paste', d: 'duplicate' };
-    if (Object.hasOwn(clipboard, key) && !event.shiftKey && event.target instanceof Node &&
+    if (key === 'd' && !event.shiftKey && event.target instanceof Node &&
       (paper.contains(event.target) || pane.contains(event.target))) {
-      if (objectClipboard(clipboard[key])) event.preventDefault();
+      if (objectClipboard('duplicate')) event.preventDefault();
     } else if (key === 'a') {
       event.preventDefault();
       selector.selectAll();
@@ -2098,7 +2223,7 @@ document.addEventListener('keydown', (event) => {
       event.preventDefault();
       return;
     }
-    if (event.target === canvas && selector.indices.size && handleObjectKey(event)) return;
+    if (event.target === canvas && (selector.member || selector.indices.size) && handleObjectKey(event)) return;
     if (event.target instanceof Node && pane.contains(event.target)) {
       if (selector.indices.size && event.key !== 'Enter') handleObjectKey(event);
       return;
@@ -2122,6 +2247,9 @@ window.addEventListener('dragenter', (event) => {
   if (!isFileDrag(event)) return;
   event.preventDefault();
   dragDepth++;
+  const picture = canEdit() && Array.from(event.dataTransfer?.items ?? []).some(item => /^image\/(png|jpeg)$/.test(item.type));
+  dropOverlay.querySelector('strong')!.textContent = picture ? t('松开以插入图片') : t('松开以打开演示文稿');
+  dropOverlay.querySelector('span:last-child')!.textContent = picture ? 'PNG / JPEG' : t('支持 .ppt 和 .pptx 文件');
   dropOverlay.hidden = false;
 });
 window.addEventListener('dragover', (event) => {
@@ -2139,7 +2267,9 @@ window.addEventListener('drop', (event) => {
   dragDepth = 0;
   dropOverlay.hidden = true;
   const dropped = event.dataTransfer?.files[0];
-  if (dropped) openFile(dropped);
+  if (dropped && /^image\/(png|jpeg)$/.test(dropped.type)) {
+    if (canEdit()) void insertPicture(dropped);
+  } else if (dropped) openFile(dropped);
 });
 
 new ResizeObserver(schedulePaint).observe(viewport);
@@ -2152,6 +2282,7 @@ const setLocale = initializeLanguage(byId('language'), () => {
     populateThumbnails(deck);
     selectPage(page, true, true, rail.selected);
   } else syncControls();
+  syncBrowseBar();
   review.refreshLanguage();
   search.refreshLanguage();
   syncRibbonSteps();
@@ -2167,14 +2298,18 @@ function syncBrowseBar() {
   app.toggleAttribute('data-browsing', browsing);
   byId('browse-mode').hidden = host?.options.showBrowseMode === false;
   byId('browse-tools').hidden = !browsing;
-  byId('exit-browse').hidden = readOnly || format === 'ppt';
+  byId('exit-browse').hidden = readOnly;
+  byId('save-extension').textContent = format === 'ppt' ? '.ppt' : '.pptx';
+  const title = format === 'ppt' ? t('保存 PPT (Ctrl/⌘ + S)') : t('保存 PPTX (Ctrl/⌘ + S)');
+  byId('save').title = byId('file-save-pptx').title = title;
+  byId('download').title = format === 'ppt' ? t('下载 PPT') : t('下载 PPTX');
   byId('browse-thumbnails').setAttribute('aria-pressed', String(showThumbnails.checked));
 }
 
 function switchMode(browse: boolean, locked: boolean) {
   if (masterMode || updatingDesign) throw new Error('Close Slide Master before switching modes.');
   requestedBrowse = locked || browse;
-  const next = requestedBrowse || format === 'ppt';
+  const next = requestedBrowse;
   if (next === browsing && readOnly === locked) return;
   inlineText.finish();
   crop.finish(true);
@@ -2224,10 +2359,11 @@ function initializeEmbed(bridge: SlideHost) {
       await load(inputBytes(file), filename ?? ('name' in file ? file.name : ''), undefined, true);
     },
     async exportFile() {
-      if (!editor || loading || masterMode) throw new Error('Open a PPTX and close Slide Master before exporting.');
+      if (!editor || loading || masterMode) throw new Error('Open a presentation and close Slide Master before exporting.');
+      if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur();
       inlineText.finish();
       crop.finish(true);
-      return makePptx(editor.document, editor.source, byId('filename').textContent || t('未命名演示文稿.pptx'));
+      return makePresentation(editor.document, editor.source, byId('filename').textContent || t('未命名演示文稿.pptx'));
     },
     save: () => savePresentation(),
     get dirty() { return !!editor?.dirty || !!masterMode?.parent.dirty; },

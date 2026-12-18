@@ -236,6 +236,14 @@ async function readObjects(tree: Element | undefined, ctx: ReadContext, decorati
         { fontReference: styleRef('fontRef'), includeEmpty: parentPath !== undefined,
           resolveLevels: !!ph && (type === 'body' || type === 'obj') && parentPath !== undefined }) };
   }));
+  result.forEach((object, index) => {
+    if (!object || Array.isArray(object)) return;
+    const info = child(nodes[index].firstElementChild ?? undefined, 'cNvPr');
+    if (isTrue(attr(info, 'hidden'))) object.hidden = true;
+    const layer = info?.getElementsByTagNameNS('urn:owloffice:slide:layer', 'layer')[0];
+    if (isTrue(attr(layer, 'locked'))) object.locked = true;
+    if (layer && attr(layer, 'renamed') === '1') object.layerName = attr(info, 'name');
+  });
   if (parentPath !== undefined) {
     result.forEach((object, index) => {
       if (!object) return;
@@ -275,6 +283,8 @@ export interface SlideLayout extends Slide {
 }
 
 export interface PptxSource {
+  /** Binary PowerPoint source. Slide parts are decimal persist IDs. */
+  legacy?: { presets: ReadonlySet<string> };
   firstNumber?: number;
   themeParts: string[];
   layouts: SlideLayout[];

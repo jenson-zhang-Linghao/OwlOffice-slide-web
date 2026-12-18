@@ -160,6 +160,7 @@ function transformObject(ctx: CanvasRenderingContext2D, { x, y, width, height, r
 // fractional zoom. Fill unadorned shared rectangles as one nonzero path.
 function traceSharedRects(ctx: CanvasRenderingContext2D, objects: SlideObject[]): boolean {
   return objects.every(object => {
+    if (object.hidden) return true;
     if ((object.kind !== 'group' && object.kind !== 'shape') || !object.inheritFill || object.fill || object.effects) return false;
     const { width, height, flipX, flipY } = object.frame;
     if (width <= 0 || height <= 0 || flipX !== flipY) return false;
@@ -184,7 +185,7 @@ function traceSharedRects(ctx: CanvasRenderingContext2D, objects: SlideObject[])
 function paintObject(ctx: CanvasRenderingContext2D, object: SlideObject, match?: TextMatch,
   group?: GroupPaint, mask = false) {
   const { width, height } = object.frame;
-  if (width < 0 || height < 0) return;
+  if (object.hidden || width < 0 || height < 0) return;
   ctx.save();
   transformObject(ctx, object.frame);
   // A group shadow is based on its composited silhouette. Do not recursively
@@ -292,6 +293,7 @@ export function paintSlide(canvas: HTMLCanvasElement, doc: Presentation, slide: 
   if (!slide.hideMaster) for (const object of slide.masterObjects ?? []) paintObject(ctx, object);
   for (const object of slide.layoutObjects ?? []) paintObject(ctx, object);
   for (const [index, object] of slide.objects.entries()) {
+    if (object.hidden) continue;
     if (prompts && prompts !== 'gallery' && prompts.cropping === index && object.kind === 'picture') {
       const { width, height } = object.frame;
       const [l, t, r, b] = object.fill.crop;

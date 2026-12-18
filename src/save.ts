@@ -1,6 +1,15 @@
 import { t } from './i18n';
+import type { EditablePresentation, EditSession } from './edit-session';
 
+export class PptValidationError extends Error {}
+
+export const pptMime = 'application/vnd.ms-powerpoint';
 export const pptxMime = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+
+export async function writePresentation(document: EditablePresentation, source: EditSession['source']) {
+  if (source.legacy) return (await import('./legacy/ppt-write')).writePpt(document, source);
+  return (await import('./pptx-write')).writePptx(document, source);
+}
 
 type FilePicker = (options: {
   suggestedName: string;
@@ -30,7 +39,17 @@ export class PptxDestination {
 
   get name() { return this.current?.handle.name; }
 
+  // Keep the current destination until the replacement has committed.
+  async writeAs(name: string, makeFile: () => Promise<File>, pick: FilePicker) {
+    const next = new PptxDestination();
+    if (!await next.write(name, makeFile, pick)) return false;
+    this.current = next.current;
+    return true;
+  }
+
   async write(name: string, makeFile: () => Promise<File>, pick: FilePicker) {
+    const legacy = /\.ppt$/i.test(name);
+    const extension = legacy ? '.ppt' : '.pptx';
     let target = this.current;
     if (!target) {
       let handle: FileSystemFileHandle;
@@ -38,14 +57,16 @@ export class PptxDestination {
         // Show the dialog while the click or shortcut still has user activation.
         handle = await pick({
           suggestedName: name,
-          types: [{ description: 'PowerPoint', accept: { [pptxMime]: ['.pptx'] } }],
+          types: [{ description: 'PowerPoint', accept: { [legacy ? pptMime : pptxMime]: [extension] } }],
           excludeAcceptAllOption: true,
         });
       } catch (error) {
         if ((error as Error)?.name === 'AbortError') return false;
         throw error;
       }
-      if (!/\.pptx$/i.test(handle.name)) throw new Error(t('请选择 .pptx 文件作为保存目标。'));
+      if (!handle.name.toLowerCase().endsWith(extension)) {
+        throw new Error(legacy ? t('请选择 .ppt 文件作为保存目标。') : t('请选择 .pptx 文件作为保存目标。'));
+      }
       target = await inspect(handle);
     }
 

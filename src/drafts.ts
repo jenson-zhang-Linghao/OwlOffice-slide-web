@@ -1,4 +1,5 @@
 import { t } from './i18n';
+import { PptValidationError, writePresentation } from './save';
 import type { EditSession, EditablePresentation } from './edit-session';
 
 export interface DraftInfo {
@@ -31,7 +32,7 @@ function openDatabase() {
   });
 }
 
-// Keep the file and its entry atomic. Listing drafts never reads the PPTX payloads.
+// Keep the file and its entry atomic. Listing drafts never reads the presentation payloads.
 async function transaction<T>(mode: IDBTransactionMode,
   action: (entries: IDBObjectStore, data: IDBObjectStore, done: (value: T) => void) => void) {
   const db = await openDatabase();
@@ -104,9 +105,8 @@ export type DraftState = 'idle' | 'pending' | 'saving' | 'saved' | 'failed';
 export type SaveDraft = (previous: DraftInfo | undefined, name: string, page: number,
   document: EditablePresentation, source: EditSession['source']) => Promise<DraftInfo>;
 
-const savePptx: SaveDraft = async (previous, name, page, document, source) => {
-  const { writePptx } = await import('./pptx-write');
-  const blob = await writePptx(document, source);
+const saveDraft: SaveDraft = async (previous, name, page, document, source) => {
+  const blob = await writePresentation(document, source);
   return storeDraft(previous, name, page, document.slides.length, blob);
 };
 
@@ -121,7 +121,7 @@ export class DraftSession {
   error = '';
 
   constructor(private session: EditSession, public name: string, public info: DraftInfo | undefined,
-    public enabled: boolean, private notify: () => void, private write: SaveDraft = savePptx) {
+    public enabled: boolean, private notify: () => void, private write: SaveDraft = saveDraft) {
     this.seen = session.document;
     this.state = info ? 'saved' : 'idle';
     if (info) this.saved = this.seen;
@@ -180,8 +180,9 @@ export class DraftSession {
       this.saved = document;
       this.state = this.upToDate ? 'saved' : this.enabled ? 'pending' : 'idle';
     }).catch(error => {
-      this.error = error?.name === 'QuotaExceededError' ? t('浏览器存储空间不足，请下载文稿或清理旧草稿。') :
-        t('本地草稿保存失败，请下载 PPTX 并检查浏览器存储权限。');
+      this.error = error instanceof PptValidationError ? error.message :
+        error?.name === 'QuotaExceededError' ? t('浏览器存储空间不足，请下载文稿或清理旧草稿。') :
+        t('本地草稿保存失败，请下载副本并检查浏览器存储权限。');
       // A newer edit may already be waiting for this write to finish.
       this.state = this.enabled && document !== this.session.document ? 'pending' : 'failed';
     }).finally(() => {

@@ -15,7 +15,7 @@ export interface SlideOptions {
 export type SlideInput = File | Blob | ArrayBuffer | Uint8Array;
 
 export interface SlideEditor {
-  /** Detect the format from the file contents. PowerPoint 97–2003 files open read-only. */
+  /** Detect the format from the file contents. Save and export preserve the detected PPT or PPTX format. */
   open(input: SlideInput | Promise<SlideInput>, filename?: string): Promise<void>;
   readonly format: 'ppt' | 'pptx' | undefined;
   exportFile(): Promise<File>;

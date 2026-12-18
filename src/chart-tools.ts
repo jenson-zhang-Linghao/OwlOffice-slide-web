@@ -93,7 +93,7 @@ export class ChartTools {
     return object?.kind === 'chart' && this.seen.has(object) && (!this.pane.hidden || !this.ribbon.hidden);
   }
 
-  sync(object?: SlideObject) {
+  sync(object?: SlideObject, legacy = false) {
     const chart = object?.kind === 'chart' ? object : undefined;
     const old = this.chart;
     this.chart = chart;
@@ -107,10 +107,18 @@ export class ChartTools {
     if (!old) this.tab.click();
     if (chart === old) return;
     if (chart.editRestriction) this.pane.hidden = true;
-    get('chart-message').textContent = chart.editRestriction ?? '';
+    const graph = !!chart.graphSource;
+    const excel = !!chart.excelSource;
+    const limited = graph || excel || !!chart.editRestriction;
+    get('chart-message').textContent = chart.editRestriction ?? (graph ? t('Microsoft Graph 图表只能修改现有单元格。')
+      : excel ? t('Excel 图表仅支持编辑原区域中的非公式单元格。') : '');
     get('chart-error').textContent = '';
-    get('chart-import-hint').hidden = !chart.origin;
-    for (const control of this.ribbon.querySelectorAll<HTMLInputElement>('button, input, select')) control.disabled = !!chart.editRestriction;
+    get('chart-import-hint').hidden = legacy || !chart.origin;
+    get('chart-ppt-hint').hidden = !legacy || graph || excel;
+    get('chart-excel-hint').hidden = !excel;
+    get('chart-graph-hint').hidden = !graph;
+    for (const control of this.ribbon.querySelectorAll<HTMLInputElement>('button, input, select')) control.disabled = limited;
+    button('chart-data').disabled = !!chart.editRestriction;
     for (const b of this.ribbon.querySelectorAll<HTMLButtonElement>('[data-chart-type]')) {
       b.setAttribute('aria-pressed', String(b.dataset.chartType === (chart.horizontal ? 'horizontal' : chart.type)));
     }
@@ -121,9 +129,9 @@ export class ChartTools {
     get('chart-percent').hidden = !circular(chart);
     field('chart-percent').disabled = !circular(chart);
     field('chart-gridlines').checked = chart.valueAxis.grid && !circular(chart);
-    field('chart-group').disabled = field('chart-gridlines').disabled = !!chart.editRestriction || circular(chart);
-    button('chart-add-series').disabled = circular(chart) || chart.series.length >= chartLimits.series;
-    button('chart-add-row').disabled = chart.categories.length >= chartLimits.categories;
+    field('chart-group').disabled = field('chart-gridlines').disabled = limited || circular(chart);
+    button('chart-add-series').disabled = limited || circular(chart) || chart.series.length >= chartLimits.series;
+    button('chart-add-row').disabled = limited || chart.categories.length >= chartLimits.categories;
     button('chart-data').setAttribute('aria-expanded', String(!this.pane.hidden));
     if (!this.pane.hidden && (old?.series !== chart.series || old?.categories !== chart.categories)) this.render(chart);
   }
@@ -183,7 +191,6 @@ export class ChartTools {
             remove.type = 'button';
             remove.textContent = '×';
             remove.title = c ? t('删除系列 ') + c : t('删除类别 ') + r;
-            remove.disabled = c ? chart.series.length === 1 : chart.categories.length === 1;
             remove.onclick = () => this.change(current => {
               const data = chartRows(current);
               if (r) data.splice(r, 1);
@@ -193,6 +200,10 @@ export class ChartTools {
             cell.append(remove);
           }
         }
+        const remove = cell.querySelector('button');
+        if (remove) remove.disabled = !!chart.graphSource || !!chart.excelSource || (c ? chart.series.length === 1 : chart.categories.length === 1);
+        input.readOnly = !!chart.excelSource?.locked[r]?.[c];
+        input.title = input.readOnly ? t('此单元格为公式或不支持直接编辑。') : '';
         input.defaultValue = input.value = value;
         if (!r) cell.style.boxShadow = 'inset 0 3px ' + chart.series[c - 1].color;
       });

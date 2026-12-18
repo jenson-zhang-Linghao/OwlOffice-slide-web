@@ -51,7 +51,7 @@ function offsets(bands: TableBand[]) {
   return result;
 }
 
-function layout(table: TableObject, grid: TableGrid, cells: TableCell[]) {
+export function layoutTable(table: TableObject, grid: TableGrid, cells: TableCell[]) {
   const x = offsets(grid.columns), y = offsets(grid.rows);
   const placed = cells.map(cell => ({ ...cell, x: x[cell.column], y: y[cell.row],
     width: x[cell.column + cell.colSpan] - x[cell.column], height: y[cell.row + cell.rowSpan] - y[cell.row] }))
@@ -113,7 +113,7 @@ export function changeTable(table: TableObject, range: CellRange, action: TableA
     const merged = { ...first, ...(unchanged ? {} : { mergedFrom, textEdits: undefined,
       text: { ...first.text!, paragraphs: mergedFrom.flatMap(c => c.text!.paragraphs) } }),
       rowSpan: range.bottom - range.top + 1, colSpan: range.right - range.left + 1 };
-    return layout(table, grid, [...table.cells.filter(c => !inRange(range, c)), merged]);
+    return layoutTable(table, grid, [...table.cells.filter(c => !inRange(range, c)), merged]);
   }
   if (action === 'split') {
     const cells = table.cells.flatMap(c => {
@@ -126,7 +126,7 @@ export function changeTable(table: TableObject, range: CellRange, action: TableA
       }
       return result;
     });
-    return layout(table, grid, cells);
+    return layoutTable(table, grid, cells);
   }
 
   const row = action.includes('row');
@@ -166,7 +166,7 @@ export function changeTable(table: TableObject, range: CellRange, action: TableA
       if (!owners[r][c]) cells.push(blank(row ? old[ref][c] : old[r][ref], r, c));
     }
   }
-  return layout(table, grid, cells);
+  return layoutTable(table, grid, cells);
 }
 
 // Change only selected bands. Keep the local top-left corner fixed, even on a rotated table.
@@ -189,7 +189,7 @@ export function sizeBands(table: TableObject, range: CellRange, axis: 'rows' | '
   frame.y += dy - dh / 2;
   frame.width += dw;
   frame.height += dh;
-  return layout({ ...table, frame }, grid, table.cells);
+  return layoutTable({ ...table, frame }, grid, table.cells);
 }
 
 export function fillCells(table: TableObject, range: CellRange, color?: string): TableObject {
@@ -210,5 +210,5 @@ export function borderCells(table: TableObject, range: CellRange, mode: BorderMo
     if (owners[r][c - 1] !== owners[r][c] && use(c === left ? 'left' : c === right + 1 ? 'right' : 'inside')) grid.vertical[r][c] = line;
   }
   grid.borderChanged = true;
-  return layout(table, grid, table.cells);
+  return layoutTable(table, grid, table.cells);
 }
