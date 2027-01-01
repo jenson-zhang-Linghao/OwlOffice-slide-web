@@ -1,0 +1,57 @@
+#background-pane {
+  flex-basis: 290px;
+  background: #fff;
+  font-size: 13px;
+  color: #26384b;
+  accent-color: #2b579a;
+}
+#background-pane .selection-pane-header { padding: 0 14px 0 18px; }
+#background-pane h2 { font-size: 16px; font-weight: 600; }
+.bg-body { padding: 14px 18px; min-height: 0; flex: 1; overflow: auto; }
+#bg-scope { color: #546780; font-size: 12px; margin-bottom: 20px; overflow-wrap: anywhere; }
+.bg-title, .bg-types label, #background-pane .ribbon-options label, .bg-line, .bg-upload {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+}
+.bg-title { margin-bottom: 6px; font-size: 14px; }
+.bg-types input, #hide-master { width: 15px; height: 15px; margin: 0; }
+.bg-types label, #background-pane label, #background-pane input { cursor: pointer; }
+.bg-types label:has(:checked) { color: #204e8d; font-weight: 600; }
+#background-pane .ribbon-options { padding: 6px 0 0; font-size: inherit; }
+#background-pane section { display: grid; gap: 14px; padding: 16px 0; border-top: 1px solid #e0e5eb; margin-top: 12px; }
+#background-pane section > * { min-width: 0; }
+.bg-line { justify-content: space-between; }
+#background-pane input[type=color] { padding: 1px 3px; width: 56px; height: 28px; background: white; border: 1px solid #b9c6d3; border-radius: 4px; }
+#background-pane input[type=range] { min-width: 40px; flex: 1; margin: 0; }
+#background-pane output { width: 35px; font-variant-numeric: tabular-nums; text-align: right; }
+#background-pane #background-colors { grid-template-columns: repeat(10, 1fr); gap: 4px; }
+#background-pane #background-colors button { width: 100%; }
+#background-pane #picture-bg-options { gap: 12px; }
+#background-pane #background-fit { width: 100%; height: 30px; }
+#bg-patterns, #bg-textures { display: grid; gap: 5px; grid-template-columns: repeat(6, minmax(0,1fr)); }
+#bg-textures { grid-template-columns: repeat(3, minmax(0,1fr)); }
+#bg-patterns button, #bg-textures button { background: white; padding: 2px; border: 1px solid #c7cfd8; border-radius: 3px; }
+#bg-patterns canvas, #bg-textures canvas { display: block; width: 100%; height: 24px; }
+#bg-textures canvas { height: 50px; }
+#background-pane section button:is(:hover,[aria-pressed=true]):not(:disabled) { outline: 2px solid #2b579a; }
+#bg-legacy { font-size: 12px; color: #586775; }
+.bg-footer { margin-top: auto; display: flex; gap: 8px; padding: 12px; border-top: 1px solid #dde3ea; }
+.bg-footer button, #background-pane .bg-upload { flex: 1; justify-content: center; background: white; border: 1px solid #bcc7d3; min-height: 33px; border-radius: 4px; padding: 4px; }
+#background-pane #apply-background { background: #2b579a; color: white; border-color: #2b579a; }
+#background-pane .bg-footer button:hover:not(:disabled) { border-color: #2b579a; box-shadow: 0 0 0 1px #2b579a; }
+#background-pane button:disabled { opacity: .5; cursor: default; }
+@media (max-width: 960px) {
+  #background-pane { position: absolute; inset: 0 0 0 auto; z-index: 3; width: min(290px, 92vw); box-shadow: -3px 0 14px #25374d26; }
+}
+@media (max-width: 540px) {
+  #background-pane { top: auto; width: 100%; height: 51%; border-top: 1px solid #ccd4df; }
+  .workspace:has(#background-pane:not([hidden])) .stage { flex: 0 0 49%; margin-bottom: auto; }
+  .workspace:has(#background-pane:not([hidden])) .rail { display: none; }
+  #background-pane .selection-pane-header { flex-basis: 36px; }
+  .bg-types { display: grid; grid-template-columns: 1fr 1fr; }
+  .bg-body { padding: 8px 14px; }
+  #bg-scope { margin-bottom: 6px; }
+  .bg-footer { padding: 6px 12px; }
+}

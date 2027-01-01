@@ -311,6 +311,7 @@ export interface Slide {
   fontPalette?: FontPalette;
   hidden?: boolean;
   background?: Fill;
+  inheritedBackground?: Fill;
   customBackground?: boolean;
   layoutPart?: string;
   hideMaster?: boolean;

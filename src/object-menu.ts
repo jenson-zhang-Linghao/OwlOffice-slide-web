@@ -1,7 +1,7 @@
 import type { LayerMove } from './arrange';
 
 export type ObjectAction = LayerMove | 'cut' | 'copy' | 'paste' | 'duplicate' | 'edit' | 'group' | 'ungroup'
-  | 'crop' | 'replace' | 'format' | 'flip-x' | 'flip-y' | 'rotate-left' | 'rotate-right' | 'delete' | 'select-all' | 'text-box' | 'pane';
+  | 'crop' | 'replace' | 'format' | 'flip-x' | 'flip-y' | 'rotate-left' | 'rotate-right' | 'delete' | 'select-all' | 'text-box' | 'pane' | 'background';
 
 export class ObjectContextMenu {
   private readonly commands: HTMLButtonElement[];

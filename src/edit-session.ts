@@ -9,7 +9,7 @@ import { changeList, numberParagraphs } from './lists';
 import { mergeRunStyles, formatText, joinText, replaceText, type TextEdit, type RunStyle } from './edit-text';
 import { eastAsianCharacter, fontFamilyForText } from './fonts';
 
-export type SlideBackground = FontColor | Extract<Fill, { kind: 'linear' | 'image' }> | null;
+export type SlideBackground = FontColor | Extract<Fill, { kind: 'linear' | 'image' | 'pattern' }> | null;
 
 export interface EditableSlide extends Slide {
   source?: PptxSlideSource;

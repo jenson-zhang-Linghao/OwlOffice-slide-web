@@ -189,6 +189,13 @@
           </section>
         </div>
         <div class="ribbon-panel" id="panel-design" role="tabpanel" aria-labelledby="tab-design" hidden>
+          <section class="ribbon-group" aria-label="背景">
+            <div class="ribbon-group-body">
+              <button type="button" class="ribbon-large" id="format-background" aria-controls="background-pane" aria-expanded="false"><span data-icon="palette"></span>设置背景格式</button>
+              <div id="quick-background" role="group" aria-label="背景主题色"></div>
+              <button type="button" class="ribbon-large" id="quick-picture"><span data-icon="picture"></span>图片背景</button>
+            </div>
+          </section>
           <section class="ribbon-group" role="group" aria-label="版式">
             <div class="ribbon-group-body">
               <button id="design-layout" type="button" class="ribbon-large" popovertarget="layout-gallery" aria-controls="layout-gallery" aria-expanded="false"><span data-icon="slide-layout"></span><span>版式 <span class="ribbon-caret"></span></span></button>
@@ -257,29 +264,7 @@
           <section class="ribbon-group" role="group" aria-label="整篇主题">
             <div class="ribbon-group-body" id="theme-options"></div>
           </section>
-          <section class="ribbon-group" role="group" aria-label="背景">
-            <div class="ribbon-group-body">
-              <div id="background-colors" role="group" aria-label="背景主题色"></div>
-              <button id="picture-bg" type="button" class="ribbon-large" title="从本机选择 PNG 或 JPEG 作为背景"><span data-icon="picture"></span>图片背景</button>
-              <input type="file" id="background-file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" hidden />
-              <div id="picture-bg-options" hidden>
-                <select id="background-fit" aria-label="背景图片显示方式">
-                  <option value="cover">居中裁剪填满</option>
-                  <option value="contain">完整显示</option>
-                  <option value="stretch">拉伸铺满</option>
-                  <option value="custom" disabled hidden>自定义位置</option>
-                </select>
-                <label>透明度<input id="background-transparency" type="range" min="0" max="100" value="0" /><output for="background-transparency" id="background-percent">0%</output></label>
-              </div>
-              <button id="gradient-bg" type="button" class="ribbon-large" popovertarget="gradient-editor" aria-controls="gradient-editor" aria-expanded="false"><span id="gradient-chip"></span>渐变背景</button>
-              <label class="background-custom"><input type="color" id="background-color" aria-label="自定义背景色" />自定义背景</label>
-              <div class="ribbon-group-body ribbon-stack">
-                <button id="restore-background" type="button"><span data-icon="undo"></span><span id="reset-background-label">恢复版式背景</span></button>
-                <button id="apply-background" type="button" title="将当前纯色、渐变或图片背景应用到所有幻灯片"><span data-icon="stack"></span>应用到全部</button>
-              </div>
-              <div class="ribbon-options"><label><input id="hide-master" type="checkbox" />隐藏母版图形</label></div>
-            </div>
-          </section>
+
         </div>
         <div class="ribbon-panel" id="panel-chart" role="tabpanel" aria-labelledby="tab-chart" hidden>
           <section class="ribbon-group" aria-label="图表数据">
@@ -578,17 +563,7 @@
         <button type="submit">插入表格</button>
       </form>
       <div id="crop-shapes" class="home-popover shape-gallery" popover aria-label="裁剪为形状"></div>
-      <form id="gradient-editor" class="home-popover" popover aria-label="线性渐变背景">
-        <strong>线性渐变</strong>
-        <div id="gradient-preview"></div>
-        <div id="gradient-presets"></div>
-        <div class="gradient-values">
-          <label>起始色<input type="color" id="gradient-from" /></label>
-          <label>结束色<input type="color" id="gradient-to" /></label>
-          <label>角度 (°)<input type="number" id="gradient-angle" required min="0" max="360" step="any" /></label>
-        </div>
-        <button type="submit">应用渐变</button>
-      </form>
+
       <div id="layout-gallery" class="home-popover" popover role="group" aria-labelledby="gallery-title">
         <strong id="gallery-title"></strong>
         <div id="layout-options"></div>
@@ -686,6 +661,7 @@
           <button type="button" role="menuitem" tabindex="-1" data-object-action="delete"><span data-icon="close"></span>删除对象</button>
         </div>
         <div data-empty-slide role="group" aria-label="画布操作">
+          <button type="button" role="menuitem" tabindex="-1" data-object-action="background"><span data-icon="palette"></span>设置背景格式</button>
           <button type="button" role="menuitem" tabindex="-1" data-object-action="text-box"><span data-icon="text"></span>插入文本框</button>
           <button type="button" role="menuitem" tabindex="-1" data-object-action="select-all"><span data-icon="selection"></span>全选对象</button>
         </div>
@@ -740,6 +716,7 @@
               <hr role="separator" />
               <button type="button" role="menuitem" data-slide-action="up" tabindex="-1"><span data-icon="up"></span>上移一页</button>
               <button type="button" role="menuitem" data-slide-action="down" tabindex="-1"><span data-icon="down"></span>下移一页</button>
+          <button type="button" role="menuitem" tabindex="-1" data-slide-action="background"><span data-icon="palette"></span>设置背景格式</button>
               <button type="button" role="menuitem" data-slide-action="hide" tabindex="-1"><span data-icon="eye"></span><span id="slide-menu-visibility">隐藏幻灯片</span></button>
               <hr role="separator" />
               <button type="button" role="menuitem" data-slide-action="add-section" tabindex="-1"><span data-icon="section"></span>添加节</button>
@@ -814,6 +791,65 @@
           </div>
           <p class="notice" id="notice" role="alert" hidden><span id="notice-text"></span><button id="dismiss" class="icon-button" type="button" title="关闭提示" aria-label="关闭提示"><span data-icon="close"></span></button></p>
         </section>
+        <aside id="background-pane" class="selection-pane" aria-labelledby="bg-heading" hidden>
+          <div class="selection-pane-header">
+            <h2 id="bg-heading">设置背景格式</h2>
+            <button type="button" id="close-background" class="icon-button" aria-label="关闭"><span data-icon="close"></span></button>
+          </div>
+          <div class="bg-body">
+            <div id="bg-scope" role="status"></div>
+            <strong class="bg-title"><span data-icon="palette"></span>填充</strong>
+            <div class="bg-types" role="radiogroup" aria-label="填充">
+              <label><input type="radio" name="bg-type" value="solid" checked />纯色填充</label>
+              <label><input type="radio" name="bg-type" value="linear" />渐变填充</label>
+              <label><input type="radio" name="bg-type" value="image" />图片或纹理填充</label>
+              <label><input type="radio" name="bg-type" value="pattern" />图案填充</label>
+            </div>
+            <div class="ribbon-options"><label><input id="hide-master" type="checkbox" />隐藏背景图形</label></div>
+            <section data-fill="solid">
+              <label class="bg-line">自定义背景色<input type="color" id="background-color" /></label>
+              <div id="background-colors" role="group" aria-label="背景主题色"></div>
+              <label class="bg-line">透明度<input type="range" id="solid-alpha" min="0" max="100" value="0" /><output id="solid-percent" for="solid-alpha">0%</output></label>
+            </section>
+            <section id="gradient-editor" data-fill="linear" hidden>
+              <div id="gradient-preview"></div>
+              <div id="gradient-presets"></div>
+              <div class="gradient-values">
+                <label>起始色<input type="color" id="gradient-from" /></label>
+                <label>结束色<input type="color" id="gradient-to" /></label>
+                <label>角度 (°)<input type="number" id="gradient-angle" required min="0" max="360" step="any" /></label>
+              </div>
+            </section>
+            <section data-fill="image" hidden>
+              <button id="picture-bg" type="button" class="bg-upload" title="从本机选择 PNG 或 JPEG 作为背景"><span data-icon="picture"></span>图片背景</button>
+              <input type="file" id="background-file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" hidden />
+              <div id="picture-bg-options" hidden>
+                <select id="background-fit" aria-label="背景图片显示方式">
+                  <option value="cover">居中裁剪填满</option>
+                  <option value="contain">完整显示</option>
+                  <option value="stretch">拉伸铺满</option>
+                  <option value="tile">平铺</option>
+                  <option value="custom" disabled hidden>自定义位置</option>
+                </select>
+                <label>透明度<input id="background-transparency" type="range" min="0" max="100" value="0" /><output for="background-transparency" id="background-percent">0%</output></label>
+              </div>
+
+              <small id="bg-unsupported" hidden>此图片含特殊格式，请替换图片后调整。</small>
+              <span>纹理</span>
+              <div id="bg-textures"></div>
+            </section>
+            <section data-fill="pattern" hidden>
+              <div id="bg-patterns"></div>
+              <label class="bg-line">前景色<input type="color" id="bg-fg" value="#4472c4" /></label>
+              <label class="bg-line">背景色<input type="color" id="bg-back" value="#ffffff" /></label>
+              <small id="bg-legacy" hidden>旧版 PPT 将图案保存为背景图片。</small>
+            </section>
+          </div>
+          <div class="bg-footer">
+            <button id="restore-background" type="button"><span id="reset-background-label">恢复版式背景</span></button>
+            <button id="apply-background" type="button">应用到全部</button>
+          </div>
+        </aside>
         <aside id="comment-pane" class="selection-pane" aria-labelledby="comments-title" hidden>
           <div class="selection-pane-header">
             <h2 id="comments-title">批注</h2>

@@ -1077,6 +1077,14 @@ function slideChanged(slide: EditableSlide) {
     Boolean(slide.hideMaster) !== Boolean(original?.hideMaster);
 }
 
+function backgroundColor(parent: Element, css: string, ns: Namespaces) {
+  const hex = cssToHex(css);
+  if (!hex) throw new Error(t('无法保存渐变色。'));
+  const rgb = parent.appendChild(element(parent, ns.a, 'a:srgbClr', { val: hex.slice(1) }));
+  const alpha = /^rgba\([^,]+,[^,]+,[^,]+,\s*([\d.]+)/.exec(css);
+  if (alpha) rgb.append(element(rgb, ns.a, 'a:alpha', { val: Math.round(Number(alpha[1]) * 100000) }));
+}
+
 function writeBackground(root: Element, color: SlideBackground, ns: Namespaces, imageId?: string) {
   const content = child(root, 'cSld')!;
   child(content, 'bg')?.remove();
@@ -1091,26 +1099,34 @@ function writeBackground(root: Element, color: SlideBackground, ns: Namespaces, 
     const amt = Math.round((color.opacity ?? 1) * 100000);
     if (amt !== 100000) blip.append(element(blip, ns.a, 'a:alphaModFix', { amt }));
     writeCrop(fill, color.crop, ns);
-    const stretch = fill.appendChild(element(fill, ns.a, 'a:stretch'));
-    const [l, tInset, r, b] = color.inset.map(value => Math.round(value * 100000));
-    stretch.append(element(stretch, ns.a, 'a:fillRect', { l, t: tInset, r, b }));
+    if (color.tile) {
+      const tile = color.tile;
+      fill.append(element(fill, ns.a, 'a:tile', { tx: Math.round(tile.x * 9525), ty: Math.round(tile.y * 9525),
+        sx: Math.round(tile.scaleX * 100000), sy: Math.round(tile.scaleY * 100000), algn: tile.alignment, flip: tile.flip }));
+    } else {
+      const stretch = fill.appendChild(element(fill, ns.a, 'a:stretch'));
+      const [l, tInset, r, b] = color.inset.map(value => Math.round(value * 100000));
+      stretch.append(element(stretch, ns.a, 'a:fillRect', { l, t: tInset, r, b }));
+    }
+  } else if ('kind' in color && color.kind === 'pattern') {
+    const fill = props.appendChild(element(props, ns.a, 'a:pattFill', { prst: color.preset }));
+    for (const [tag, css] of [['a:fgClr', color.foreground], ['a:bgClr', color.background]]) {
+      const node = fill.appendChild(element(fill, ns.a, tag));
+      backgroundColor(node, css, ns);
+    }
   } else if ('kind' in color) {
     const fill = props.appendChild(element(props, ns.a, 'a:gradFill'));
     const list = fill.appendChild(element(fill, ns.a, 'a:gsLst'));
     for (const stop of color.stops) {
       const node = list.appendChild(element(list, ns.a, 'a:gs', { pos: Math.round(stop.offset * 100000) }));
-      const hex = cssToHex(stop.color);
-      if (!hex) throw new Error(t('无法保存渐变色。'));
-      const rgb = node.appendChild(element(node, ns.a, 'a:srgbClr', { val: hex.slice(1) }));
-      const alpha = /^rgba\([^,]+,[^,]+,[^,]+,\s*([\d.]+)/.exec(stop.color);
-      if (alpha) rgb.append(element(rgb, ns.a, 'a:alpha', { val: Math.round(Number(alpha[1]) * 100000) }));
+      backgroundColor(node, stop.color, ns);
     }
     const angle = Math.round(color.angle * 10800000 / Math.PI);
     fill.append(element(fill, ns.a, 'a:lin', { ang: (angle % 21600000 + 21600000) % 21600000, scaled: Number(color.scaled) }));
   } else {
     const fill = props.appendChild(element(props, ns.a, 'a:solidFill'));
-    fill.append(color.colorScheme ? element(fill, ns.a, 'a:schemeClr', { val: color.colorScheme.slot })
-      : element(fill, ns.a, 'a:srgbClr', { val: color.color.slice(1) }));
+    if (color.colorScheme) fill.append(element(fill, ns.a, 'a:schemeClr', { val: color.colorScheme.slot }));
+    else backgroundColor(fill, color.color, ns);
   }
   props.append(element(props, ns.a, 'a:effectLst'));
   content.prepend(bg);

@@ -209,7 +209,7 @@ export async function readImageFill(fill: Element, pack: PptxPackage, part: stri
     if (!image || !relationship) continue;
     const tile = child(fill, 'tile');
     // Only offer editing for bitmap fills we can reproduce without dropping effects.
-    const editable = !tile && !svg && /\.(png|jpe?g)$/i.test(relationship.target)
+    const editable = !svg && /\.(png|jpe?g)$/i.test(relationship.target)
       && Array.from(blip.children).every(item => item.localName === 'alphaModFix' || item.localName === 'extLst');
     return { kind: 'image', image, mediaPart: editable ? relationship.target : undefined,
       opacity: Math.max(0, Math.min(1, percent(child(blip, 'alphaModFix'), 'amt', 1))), crop: insets(child(fill, 'srcRect')), inset: insets(child(child(fill, 'stretch'), 'fillRect')),

@@ -140,6 +140,7 @@ export async function readPptDocument(data: ArrayBuffer): Promise<{ presentation
       omitted += outlines.filter((text, index) => text.value && !ctx.matchedOutlines.has(index)).length;
       const outlineTitle = outlines.find((text) => (text.kind === 0 || text.kind === 6) && text.value)?.value.trim();
       return { hidden, notes, name: (ctx.title || outlineTitle || t("幻灯片 {0}", index + 1)).replace(/[\r\n\x0b]+/g, ' '),
+        inheritedBackground: base.background ?? { kind: 'solid', color: colors[0] },
         background: (flags & 4 ? base.background ?? page.background : page.background) ?? { kind: 'solid', color: colors[0] },
         masterObjects: base.objects, hideMaster: !(flags & 1), customBackground: !(flags & 4),
         objects: page.objects, commentsLocked: true, omitted, approximated };

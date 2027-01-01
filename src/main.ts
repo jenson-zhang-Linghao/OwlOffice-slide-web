@@ -1,3 +1,4 @@
+import { BackgroundPane } from './background-pane';
 import { browserPicker, PptxDestination, writePresentation } from './save';
 import { exportName } from './slide-export';
 import type { SlideHost } from './library';
@@ -80,7 +81,7 @@ const sectionForm = byId<HTMLFormElement>('section-form');
 const sectionInput = byId<HTMLInputElement>('section-name');
 const sectionMenu = byId('section-menu');
 const sectionButtons = sectionMenu.querySelectorAll<HTMLButtonElement>('[data-section-action]');
-type SlideAction = SectionAction | 'cut' | 'copy' | 'paste' | 'add' | 'duplicate' | 'delete' | 'up' | 'down' | 'hide' | 'present';
+type SlideAction = SectionAction | 'background' | 'cut' | 'copy' | 'paste' | 'add' | 'duplicate' | 'delete' | 'up' | 'down' | 'hide' | 'present';
 const slideMenuButtons = Array.from(slideMenu.querySelectorAll<HTMLButtonElement>('button[data-slide-action]'));
 const viewport = byId('viewport');
 const stage = byId('stage');
@@ -219,8 +220,10 @@ const search = new SearchPane(index => selectPage(index, true), schedulePaint, (
   }
   return result.count;
 });
-const design = new DesignTools({ repaint: schedulePaint, layout: chooseLayout, background: changeBackground, theme: preset => void updateDesign(preset) });
+const design = new DesignTools({ layout: chooseLayout, theme: preset => void updateDesign(preset) });
+const backgrounds = new BackgroundPane(changeBackground, schedulePaint, picture => void uploadBackground(picture));
 function closeMasterPanes() {
+  backgrounds.close();
   levelPane.close();
   masterThemePane.close();
   footerPane.close();
@@ -242,6 +245,7 @@ const footerPane = new FooterPane(prepareMasterPane, replaceCurrentSlide);
 let notesSession: EditablePresentation | undefined;
 const review = new ReviewTools({
   prepare: () => {
+    backgrounds.close();
     inlineText.finish();
     selectionPane.open = false;
     selectionPane.sync(editableSlide(), selector.indices);
@@ -313,7 +317,7 @@ function paint() {
   const objects = crop.preview(inlineText.preview(selector.preview(slide.objects)), deck);
   const match = search.match;
   const hit = match?.page === page && !inlineText.active && document.fullscreenElement !== stage ? match : undefined;
-  const background = design.picturePreview ?? slide.background;
+  const background = backgrounds.preview ?? slide.background;
   paintSlide(canvas, deck, objects === slide.objects && background === slide.background ? slide : { ...slide, objects, background }, width, height,
     canEdit() ? { editing: inlineText.index, cropping: crop.index, match: hit } : hit ? { match: hit, readOnly: true } : undefined);
   inlineText.paint();
@@ -465,6 +469,7 @@ function syncControls() {
 }
 
 async function load(source: Promise<ArrayBuffer>, filename: string, draft?: DraftInfo, fromHost = false) {
+  backgrounds.close();
   const version = ++loadVersion;
   loading = true;
   objectMenu.close();
@@ -739,6 +744,9 @@ function syncEditorControls() {
   for (const trigger of document.querySelectorAll<HTMLButtonElement>('[data-edit-master]')) {
     trigger.disabled = !enabled || saving === editor || (!masterMode && !currentMaster());
   }
+  if (browsing || document.fullscreenElement === stage) backgrounds.close();
+  const targets = masterMode ? [page] : rail.targets(page);
+  backgrounds.sync(deck, slide, slide && editor ? targets.map(i => editor!.document.slides[i]) : [], page, format === 'ppt');
   design.sync(deck, slide, editor?.source.layouts, enabled && saving !== editor && !!editor?.source.themeParts.length);
   syncMasterPicker();
 }
@@ -1069,6 +1077,7 @@ function runObjectAction(action: ObjectAction) {
       if (action === 'paste') void pasteSystem(objectPastePoint);
       else objectClipboard(action);
       break;
+    case 'background': openBackground(); break;
     case 'edit':
       if (selector.single !== undefined) beginText(selector.single);
       break;
@@ -1117,7 +1126,7 @@ function openObjectMenu(x: number, y: number, anchor: HTMLElement, index?: numbe
     cut: selected, copy: selected, paste: Boolean(editor?.objectClipboard?.length || typeof navigator.clipboard?.read === 'function'), duplicate: selected, delete: selected,
     format: selected, 'flip-x': selected, 'flip-y': selected, replace: object?.kind === 'picture', crop: canCrop(object),
     'rotate-left': selected, 'rotate-right': selected, edit: object?.kind === 'table' ? cellAt(object) >= 0 : object?.kind === 'shape' && Boolean(object.editableText),
-    'text-box': true, 'select-all': slide.objects.some((item) => editableObject(slide, item)), pane: true,
+    background: true, 'text-box': true, 'select-all': slide.objects.some((item) => editableObject(slide, item)), pane: true,
   });
 }
 
@@ -1145,7 +1154,7 @@ function slideActions(index: number | undefined): Record<SlideAction, boolean> {
   const indices = hasSlide ? rail.targets(index) : [];
   const section = hasSlide && deck?.slides[index].section;
   return {
-    add: canEdit() && canInsertSlide(), duplicate: edit, delete: edit && count > indices.length,
+    background: edit, add: canEdit() && canInsertSlide(), duplicate: edit, delete: edit && count > indices.length,
     cut: edit && count > indices.length, copy: edit, paste: canEdit() && Boolean(editor?.slideClipboard?.length),
     up: edit && indices[0] > 0, down: edit && indices.at(-1)! < count - 1, hide: edit, present: hasSlide && !loading && !masterMode,
     'add-section': edit && format !== 'ppt' && (!section || deck?.slides[index - 1]?.section?.id === section.id),
@@ -1430,12 +1439,31 @@ layoutMenu.onkeydown = event => {
   buttons[(i + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length]?.focus();
 };
 
+function openBackground() {
+  if (!canEdit()) return;
+  crop.finish(true);
+  review.closeComments();
+  prepareMasterPane();
+  backgrounds.show();
+  syncEditorControls();
+}
+byId('format-background').onclick = () => backgrounds.open ? backgrounds.close() : openBackground();
+byId('quick-picture').onclick = () => {
+  openBackground();
+  backgroundFile.click();
+};
 const backgroundFile = byId<HTMLInputElement>('background-file');
 byId('picture-bg').onclick = () => backgroundFile.click();
-backgroundFile.onchange = async () => {
+backgroundFile.onchange = () => {
   const file = backgroundFile.files?.[0];
   backgroundFile.value = '';
   if (!file || !editableSlide() || !deck) return;
+  const size = deck;
+  void uploadBackground(readPictureFile(file).then(picture => ({
+    kind: 'image', ...picture, ...backgroundPlacement(size, picture.image, 'cover')
+  })));
+};
+async function uploadBackground(pending: Promise<Extract<SlideBackground, { kind: 'image' }>>) {
   inlineText.finish();
   const target = editableSlide();
   const version = loadVersion;
@@ -1444,12 +1472,10 @@ backgroundFile.onchange = async () => {
   byId('notice').hidden = true;
   syncControls();
   try {
-    const picture = await readPictureFile(file);
+    const picture = await pending;
     if (version !== loadVersion) return;
     loading = false;
-    if (target && target === editableSlide()) {
-      changeBackground({ kind: 'image', ...picture, ...backgroundPlacement(deck, picture.image, 'cover') }, false);
-    }
+    if (target && target === editableSlide()) changeBackground(picture, false);
   } catch (error) {
     if (version === loadVersion) showError(error instanceof Error ? error.message : t('无法读取所选图片。'));
   } finally {
@@ -1459,23 +1485,27 @@ backgroundFile.onchange = async () => {
       syncControls();
     }
   }
-};
+}
 
 function changeBackground(color: SlideBackground, all: boolean) {
-  if (!editor || !canEdit() || (all && masterMode)) return;
-  inlineText.finish();
-  const { layouts } = editor.source;
-  const slides = editor.document.slides.map((slide, index) => {
-    if (!all && index !== page) return slide;
+  editBackground(all, slide => {
     if (slide.design?.kind === 'layout') return withBackground({ ...slide, suspendedBackground: undefined }, color);
     if (masterMode && color === null && slide.source) {
       const original = slide.source.original;
       return { ...slide, background: original.background, customBackground: original.customBackground, backgroundOverride: undefined };
     }
-    return withBackground(slide, color, layouts.find(item => item.part === slide.layoutPart));
+    return withBackground(slide, color, editor?.source.layouts.find(item => item.part === slide.layoutPart));
   });
+}
+
+function editBackground(all: boolean, change: (slide: EditableSlide) => EditableSlide) {
+  if (!editor || !canEdit() || (all && masterMode)) return;
+  inlineText.finish();
+  const selected = masterMode ? [page] : rail.targets(page);
+  const targets = new Set(selected);
+  const slides = editor.document.slides.map((slide, index) => all || targets.has(index) ? change(slide) : slide);
   editor.apply(page, slides);
-  refreshDocument(page, true);
+  refreshDocument(page, true, selected);
 }
 
 function applySlides(change?: SlideChange) {
@@ -1509,7 +1539,7 @@ function runSection(action: SectionAction, index: number) {
   };
 }
 
-function changeSlides(action: Exclude<SlideAction, 'present'>, index = page) {
+function changeSlides(action: Exclude<SlideAction, 'present' | 'background'>, index = page) {
   if (!editor || !slideActions(index)[action]) return;
   inlineText.finish();
   const slides = editor.document.slides;
@@ -1910,8 +1940,7 @@ paper.addEventListener('keydown', (event) => {
 });
 viewport.addEventListener('scroll', () => objectMenu.close(), { passive: true });
 byId('hide-master').addEventListener('change', event => {
-  const slide = editableSlide();
-  if (slide) replaceCurrentSlide({ ...slide, hideMaster: (event.target as HTMLInputElement).checked });
+  editBackground(false, slide => ({ ...slide, hideMaster: (event.target as HTMLInputElement).checked }));
 });
 function openSearch(replacing: boolean) {
   if (!deck || loading || document.fullscreenElement === stage) return;
@@ -1937,8 +1966,8 @@ document.addEventListener('keydown', event => {
   event.stopPropagation();
   openSearch(key === 'h' || event.altKey);
 }, true);
-paper.addEventListener('pointerdown', () => {
-  if (rail.selected.length > 1) { rail.sync(page); syncEditorControls(); }
+paper.addEventListener('pointerdown', event => {
+  if (event.button === 0 && rail.selected.length > 1) { rail.sync(page); syncEditorControls(); }
 }, true);
 bindRibbonPopover(byId<HTMLButtonElement>('sections'), sectionMenu);
 for (const button of sectionButtons) button.onclick = () => {
@@ -2038,7 +2067,8 @@ for (const button of slideMenuButtons) {
     if (!slideMenu.matches(':popover-open')) return;
     const action = button.dataset.slideAction as SlideAction;
     slideMenu.hidePopover();
-    if (action === 'present') {
+    if (action === 'background') openBackground();
+    else if (action === 'present') {
       void present(false);
     } else {
       changeSlides(action, slideMenuIndex ?? (deck?.slides.length ?? 1) - 1);
@@ -2188,6 +2218,11 @@ document.addEventListener('keydown', (event) => {
     event.preventDefault();
     if (search.active) search.close();
     else switchMode(false, false);
+    return;
+  }
+  if (event.key === 'Escape' && backgrounds.open && !document.querySelector(':popover-open, dialog[open]')) {
+    backgrounds.close();
+    event.preventDefault();
     return;
   }
   if (masterMode && event.key === 'Escape' && canEdit() && !inlineText.active &&

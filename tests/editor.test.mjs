@@ -3255,3 +3255,27 @@ test('another window changing a draft invalidates its saved state without droppi
   assert.equal(draft.state, 'idle');
   assert.equal(draft.upToDate, false);
 });
+
+test('solid background color and transparency round-trip including legacy fixed point alpha', async () => {
+  const { solidColor, transparency } = await server.ssrLoadModule('/src/background-fill.ts');
+  assert.equal(solidColor('#aabbcc', 0), '#AABBCC');
+  assert.equal(solidColor('#aabbcc', 30), 'rgba(170,187,204,0.7)');
+  for (const percent of [0, 1, 30, 99, 100]) {
+    assert.equal(transparency(solidColor('#123456', percent)), percent);
+  }
+  assert.equal(transparency('rgba(170,187,204,0.6999969482421875)'), 30);
+});
+
+test('pattern background is independent of slide objects and reset uses the linked legacy master', () => {
+  const inheritedBackground = { kind: 'solid', color: '#f0f0f0' };
+  const original = { ...slide, inheritedBackground };
+  const pattern = { kind: 'pattern', preset: 'diagCross', foreground: '#334455', background: '#ffffff' };
+  const edited = withBackground(original, pattern);
+  assert.equal(edited.background, pattern);
+  assert.equal(edited.backgroundOverride, pattern);
+  assert.equal(edited.objects, original.objects);
+  const restored = withBackground(edited, null);
+  assert.equal(restored.background, inheritedBackground);
+  assert.equal(restored.backgroundOverride, null);
+  assert.equal(restored.customBackground, false);
+});

@@ -1,5 +1,7 @@
 import type { EditablePresentation, EditableSlide } from '../edit-session';
 import type { PptxSource } from '../pptx';
+import { backgroundBitmap } from '../background-fill';
+import type { Fill, ImageFill } from '../model';
 import { pptMime } from '../save';
 import { CompoundFile, binaryView } from './compound-file';
 import { getFonts } from './ppt';
@@ -156,6 +158,19 @@ export async function writePpt(deck: EditablePresentation, source: PptxSource) {
     deck.slides.every((s, i) => s.source === source.slides[i] && samePage(s))) {
     return new Blob([source.data], { type: pptMime });
   }
+  const converted = new Map<Fill, ImageFill>();
+  const slides = deck.slides.slice();
+  for (const [index, slide] of slides.entries()) {
+    const fill = slide.background;
+    if (fill?.kind !== 'pattern' && !(fill?.kind === 'image' && (fill.tile || fill.inset.some(Boolean)))) continue;
+    let image = converted.get(fill);
+    if (!image) {
+      image = await backgroundBitmap(deck.width, deck.height, fill);
+      converted.set(fill, image);
+    }
+    slides[index] = { ...slide, background: image, backgroundOverride: image };
+  }
+  deck = { ...deck, slides };
   const file = new CompoundFile(source.data);
   const stream = file.read('PowerPoint Document')!, current = currentUserStream(file.read('Current User')!);
   const live = liveDocument(stream, current);

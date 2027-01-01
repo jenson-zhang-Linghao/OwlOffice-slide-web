@@ -89,7 +89,7 @@ export function withBackground(slide: EditableSlide, color: SlideBackground, lay
   const resolved = scheme ? slide.fontPalette?.theme.find(item => item.colorScheme?.slot === scheme.slot &&
     item.colorScheme?.shade === scheme.shade) ?? color : color;
   return { ...slide, backgroundOverride: resolved, customBackground: Boolean(resolved),
-    background: resolved ? { kind: 'solid', color: resolved.color } : layout?.background };
+    background: resolved ? { kind: 'solid', color: resolved.color } : layout?.background ?? slide.inheritedBackground };
 }
 
 // Match titles separately so the first body slot never consumes a title, even on custom layouts.
