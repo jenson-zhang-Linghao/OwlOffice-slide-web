@@ -124,16 +124,17 @@ interface HistoryEntry { source: PptxSource; document: EditablePresentation; pag
 
 export class EditSession {
   document: EditablePresentation;
-  saved: EditablePresentation;
+  saved?: EditablePresentation;
   slideClipboard?: EditableSlide[];
   objectClipboard?: SlideObject[];
   objectPasteCount = 0;
   private readonly past: HistoryEntry[] = [];
   private readonly future: HistoryEntry[] = [];
 
-  constructor(presentation: Presentation, public source: PptxSource) {
+  constructor(presentation: Presentation, public source: PptxSource, restoredDraft = false) {
     this.document = { ...presentation, slides: source.slides.map((slide) => ({ ...slide.original, source: slide })) };
-    this.saved = this.document;
+    // A browser draft has no confirmed file or host save point.
+    if (!restoredDraft) this.saved = this.document;
   }
 
   get dirty() { return this.document !== this.saved; }

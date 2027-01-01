@@ -50,7 +50,7 @@
 #save-feedback {
   position: absolute; z-index: 3; bottom: 12px; left: 50%; max-width: 90%;
   transform: translateX(-50%); background: #20497f; color: white; border-radius: 5px;
-  font-size: 12px; padding: 7px 14px; pointer-events: none; white-space: nowrap;
-  overflow: hidden; text-overflow: ellipsis;
+  font-size: 12px; padding: 7px 14px; pointer-events: none; white-space: normal;
+  overflow-wrap: anywhere; text-align: center;
 }
 .stage:fullscreen #save-feedback { display: none; }

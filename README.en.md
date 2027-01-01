@@ -87,7 +87,7 @@ console.log(viewer.format, viewer.slideCount)
 
 ### Saving changes
 
-Select **Save** in the top bar or the **File** menu, or press **Ctrl+S / ⌘+S**. In browsers with file system access, choose a destination in the original format on the first save. Later saves reuse it until another presentation is opened. If an external change is detected, saving stops. Save again under a different name. Other browsers download a copy in the original format.
+Select **Save** in the top bar or the **File** menu, or press **Ctrl+S / ⌘+S**. In browsers with file system access, choose a destination in the original format on the first save. Later saves reuse it until another presentation is opened. If an external change is detected, saving stops. Save again under a different name. Other browsers download a copy in the original format. Downloads leave pending edits marked as unsaved. Restored drafts also stay unsaved until a file write or host save succeeds.
 
 For an embedded editor, replace the viewer example with the following code. The host supplies the example endpoint `/api/slides/current`. The `onSave` callback receives a PPT or PPTX `File`. Omit it to use local saving.
 
@@ -107,7 +107,7 @@ document.querySelector('#file').onchange = async event => {
 }
 ```
 
-Call `await editor.save()` to trigger the same action. It returns `true` on success and `false` if the picker was cancelled. File or callback errors reject the promise. Read `editor.dirty` to detect unsaved changes, including edits made while a save was running. `exportFile()` generates a file without changing this state.
+Call `await editor.save()` to trigger the same action. It returns `true` on success and `false` if the picker was cancelled. File or callback errors reject the promise. A download fallback returns `true` without clearing `dirty`. Read `editor.dirty` to detect unsaved changes, including edits made while a save was running. `exportFile()` generates a file without changing this state.
 
 ## Run locally
 

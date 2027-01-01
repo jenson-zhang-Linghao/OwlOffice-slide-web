@@ -1,4 +1,9 @@
 export const english = {
+  "其他窗口已更改或删除草稿。再次保存草稿将创建新副本。": "Draft changed or deleted in another window. Saving the draft again creates a new copy.",
+  "母版已应用，请保存文稿。": "Master applied. Save the presentation.",
+  "需要先应用母版并返回幻灯片，再保存文稿。现在应用并返回吗？": "Apply the master and return to the slides now? Save the presentation afterwards.",
+  "已保存上一版，仍有新更改。": "Previous version saved. New edits are unsaved.",
+  "文件写入权限已失效，请重新选择文件或下载副本。": "Write access denied. Choose the file again or download a copy.",
   "松开以插入图片": "Drop to insert picture",
   "请在画布上按 Ctrl/⌘ + V 粘贴。": "Press Ctrl/⌘ + V on the canvas to paste.",
   "锁定对象": "Lock object",

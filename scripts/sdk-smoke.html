@@ -72,6 +72,15 @@
       assert(editor.slideCount === 7 && editor.format === format, 'Wrong latest file');
     }
     editor.destroy();
+    const fallback = createSlideEditor(host);
+    await fallback.open(uploads[0]);
+    const win = host.querySelector('iframe').contentWindow;
+    win.showSaveFilePicker = undefined;
+    let downloaded;
+    win.HTMLAnchorElement.prototype.click = function () { downloaded = this.download; };
+    control('add-slide').click();
+    assert(await fallback.save() && downloaded.endsWith('.ppt') && fallback.dirty, 'Download is not a confirmed write');
+    fallback.destroy();
     assert(!host.children.length, 'Unmount');
     const viewer = createSlideViewer(host);
     await viewer.open(uploads[0]);

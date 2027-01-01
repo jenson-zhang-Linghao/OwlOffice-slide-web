@@ -34,7 +34,7 @@ function openDatabase() {
 
 // Keep the file and its entry atomic. Listing drafts never reads the presentation payloads.
 async function transaction<T>(mode: IDBTransactionMode,
-  action: (entries: IDBObjectStore, data: IDBObjectStore, done: (value: T) => void) => void) {
+  action: (entries: IDBObjectStore, data: IDBObjectStore, done: (value: T) => void, fail: (error: unknown) => void) => void) {
   const db = await openDatabase();
   try {
     return await new Promise<T>((resolve, reject) => {
@@ -42,7 +42,14 @@ async function transaction<T>(mode: IDBTransactionMode,
       let result: T;
       tx.oncomplete = () => resolve(result);
       tx.onabort = () => reject(tx.error ?? new Error(t('无法访问本地草稿。')));
-      action(tx.objectStore(metadata), tx.objectStore(files), value => { result = value; });
+      const fail = (error: unknown) => {
+        // A synchronous failure while queuing the blob must roll back the metadata too.
+        tx.abort();
+        reject(error);
+      };
+      try {
+        action(tx.objectStore(metadata), tx.objectStore(files), value => { result = value; }, fail);
+      } catch (error) { fail(error); }
     });
   } finally {
     db.close();
@@ -88,7 +95,7 @@ export function draftInfo(previous: DraftInfo | undefined, stored: DraftInfo | u
 }
 
 function storeDraft(previous: DraftInfo | undefined, name: string, page: number, count: number, blob: Blob) {
-  return transaction<DraftInfo>('readwrite', (entries, data, done) => {
+  return transaction<DraftInfo>('readwrite', (entries, data, done, fail) => {
     const save = (stored?: DraftInfo) => {
       const info = draftInfo(previous, stored, { name, page, count, size: blob.size });
       entries.put(info);
@@ -97,7 +104,9 @@ function storeDraft(previous: DraftInfo | undefined, name: string, page: number,
     };
     if (!previous) return save();
     const current = entries.get(previous.id);
-    current.onsuccess = () => save(current.result);
+    current.onsuccess = () => {
+      try { save(current.result); } catch (error) { fail(error); }
+    };
   });
 }
 
@@ -190,6 +199,14 @@ export class DraftSession {
       this.notify();
     });
     return this.running;
+  }
+
+  // Another window changed this revision. Keep pending edits and let the next
+  // write allocate a separate draft instead of claiming the old one is current.
+  detach() {
+    this.info = this.saved = undefined;
+    if (this.state === 'saved') this.state = 'idle';
+    this.notify();
   }
 
   forget() {

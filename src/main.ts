@@ -499,7 +499,7 @@ async function load(source: Promise<ArrayBuffer>, filename: string, draft?: Draf
     }
     review.sync(undefined, -1, false);
     notesSession = undefined;
-    editor = new EditSession(result, editable.source);
+    editor = new EditSession(result, editable.source, !!draft);
     deck = editor.document;
     destination = new PptxDestination();
     files.opened(editor, filename, draft);
@@ -1318,6 +1318,7 @@ async function updateDesign(action: 'enter' | 'apply' | 'cancel' | ThemePreset) 
       design.setMasterMode(false);
     }
     showDesignSession(parent, index);
+    if (action === 'apply' && parent.dirty) files.feedback(t('母版已应用，请保存文稿。'));
     if (tab) selectTab(tab);
   } catch (error) {
     showError(error instanceof Error ? error.message : t('应用设计失败。'));
@@ -1670,6 +1671,8 @@ async function savePresentation(mode: 'save' | 'saveAs' | 'copy' = 'save', asNam
   const name = (asName || exportName(byId('filename').textContent ?? '')) + (source.legacy ? '.ppt' : '.pptx');
   const makeFile = () => makePresentation(snapshot, source, name);
   const copy = mode === 'copy';
+  // Keep the snapshot reachable by Undo if more notes arrive during the write.
+  if (!copy) notesSession = undefined;
   const target = destination;
   const onSave = host?.options.onSave;
   const picker = browserPicker();
@@ -1689,9 +1692,9 @@ async function savePresentation(mode: 'save' | 'saveAs' | 'copy' = 'save', asNam
       downloaded = true;
     }
     // Downloading a copy does not update an existing file or the host's stored document.
-    if (!copy) {
+    if (!downloaded) {
       session.saved = snapshot;
-      if (editor === session) files.saved(downloaded ? 'downloaded' : 'saved', downloaded || onSave ? undefined : target.name);
+      if (editor === session) files.saved(onSave ? undefined : target.name);
     } else if (editor === session) files.feedback(t('下载已开始'));
     return true;
   } finally {
@@ -1701,9 +1704,16 @@ async function savePresentation(mode: 'save' | 'saveAs' | 'copy' = 'save', asNam
 }
 
 function saveFromUI(saveAs = false) {
-  if (masterMode) { void updateDesign('apply'); return; }
+  if (masterMode) {
+    if (window.confirm(t('需要先应用母版并返回幻灯片，再保存文稿。现在应用并返回吗？'))) void updateDesign('apply');
+    return;
+  }
   if (!canEdit() || saving) return;
   void savePresentation(saveAs ? 'saveAs' : 'save').catch(error => {
+    if (!host?.options.onSave && error instanceof DOMException && ['NotAllowedError', 'SecurityError'].includes(error.name)) {
+      showError(t('文件写入权限已失效，请重新选择文件或下载副本。'));
+      return;
+    }
     const fallback = t('保存失败，请重试或下载副本。');
     showError(error instanceof Error && error.message ? fallback + ' ' + error.message : fallback);
   });
@@ -2041,7 +2051,8 @@ byId('redo').addEventListener('click', () => changeHistory(true));
 byId('save').addEventListener('click', () => saveFromUI());
 byId('download').addEventListener('click', () => { void download(); });
 window.addEventListener('beforeunload', (event) => {
-  if (host || (!editor?.dirty && !masterMode?.parent.dirty) || (!masterMode && files.currentSaved)) return;
+  const unsaved = masterMode ? editor?.dirty || masterMode.parent.dirty : editor?.dirty && !files.currentSaved;
+  if (host || (!saving && !unsaved)) return;
   event.preventDefault();
   event.returnValue = '';
 });

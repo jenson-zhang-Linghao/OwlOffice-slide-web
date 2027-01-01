@@ -3196,3 +3196,62 @@ test('Mac PPT sync-flushed OLE streams keep embedded data and reject bad lengths
   normal[normal.length - 1] ^= 1;
   await assert.rejects(read(normal));
 });
+
+test('restored drafts stay unsaved through edit and undo until a file write succeeds', () => {
+  const original = reviewSession();
+  const editor = new EditSession(original.document, original.source, true);
+  const draft = new DraftSession(editor, draftDetails.name, draftInfo(undefined, undefined, draftDetails), false, () => {});
+  assert.ok(editor.dirty && draft.upToDate);
+  editor.editNotes(0, 'more');
+  assert.ok(editor.dirty && !draft.upToDate);
+  editor.undo(0);
+  assert.ok(editor.dirty && draft.upToDate);
+  editor.saved = editor.document;
+  assert.equal(editor.dirty, false);
+  editor.redo(0);
+  assert.equal(editor.dirty, true);
+});
+
+test('revoked file access keeps edits and requires choosing a target again', async () => {
+  const { PptxDestination } = await server.ssrLoadModule('/src/save.ts');
+  const dest = new PptxDestination();
+  let picks = 0, denied = false, writes = 0;
+  const pick = async () => ({
+    name: ++picks + '.pptx',
+    async getFile() {
+      if (denied) throw new DOMException('Access revoked', 'NotAllowedError');
+      return { size: 0, lastModified: 1 };
+    },
+    async createWritable() { return { async write() { writes++; }, async close() {} }; },
+  });
+  const save = () => dest.write('file.pptx', async () => new File([], 'file.pptx'), pick);
+  await save();
+  denied = true;
+  await assert.rejects(save(), { name: 'NotAllowedError' });
+  assert.equal(dest.name, undefined);
+  assert.equal(writes, 1);
+  denied = false;
+  await save();
+  assert.equal(dest.name, '2.pptx');
+  assert.equal(writes, 2);
+});
+
+test('another window changing a draft invalidates its saved state without dropping pending edits', async () => {
+  const editor = reviewSession();
+  const original = draftInfo(undefined, undefined, draftDetails);
+  const draft = new DraftSession(editor, draftDetails.name, original, true, () => {}, async (previous, name, page, doc) => {
+    assert.equal(previous, undefined);
+    assert.equal(doc.slides[0].notes, 'pending');
+    return draftInfo(previous, undefined, draftDetails);
+  });
+  editor.editNotes(0, 'pending');
+  draft.sync(0);
+  draft.detach();
+  assert.equal(draft.state, 'pending');
+  await draft.flush();
+  assert.notEqual(draft.info.id, original.id);
+  assert.ok(draft.upToDate);
+  draft.detach();
+  assert.equal(draft.state, 'idle');
+  assert.equal(draft.upToDate, false);
+});

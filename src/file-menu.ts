@@ -43,14 +43,27 @@ export class FileMenu {
   private session?: EditSession;
   private exporting = false;
   private filename = '';
-  private lastSave?: 'saved' | 'downloaded';
+  private lastSave = false;
   private busy = false;
   private version = 0;
   private feedbackTimer?: number;
+  private channel?: BroadcastChannel;
 
   constructor(private host: Host) {
     if (host.embedded) this.toggle.checked = false;
     else try { this.toggle.checked = localStorage.getItem(preference) !== 'off'; } catch { /* Private browsing. */ }
+    if (!host.embedded && typeof BroadcastChannel !== 'undefined') {
+      try {
+        this.channel = new BroadcastChannel('owloffice-slide.drafts');
+        this.channel.onmessage = ({ data }) => {
+          const draft = this.draft;
+          if (!draft?.info || draft.info.id !== data?.id || draft.info.revision !== data.revision) return;
+          draft.detach();
+          try { if (sessionStorage.getItem(recent) === data.id) this.dismiss(); } catch { /* Optional hint. */ }
+          this.feedback(t('其他窗口已更改或删除草稿。再次保存草稿将创建新副本。'));
+        };
+      } catch { /* Some browsers restrict messaging in private windows. */ }
+    }
     this.menu.onbeforetoggle = e => {
       if (e.newState !== 'open') return;
       this.host.prepare();
@@ -127,13 +140,18 @@ export class FileMenu {
     if (info) {
       try { sessionStorage.setItem(recent, info.id); } catch { /* Recovery via the draft list still works. */ }
     }
-    this.lastSave = undefined;
+    this.lastSave = false;
     get('save-feedback').hidden = true;
     this.filename = filename;
     this.session = session;
     this.draft = undefined;
     if (session && !this.host.embedded) {
+      let previous = info;
       const draft = new DraftSession(session, filename, info, this.toggle.checked, () => {
+        if (previous && draft.info?.id === previous.id && draft.info.revision !== previous.revision) {
+          this.channel?.postMessage({ id: previous.id, revision: previous.revision });
+        }
+        previous = draft.info;
         if (this.draft !== draft) return;
         if (draft.state === 'failed') this.host.error(draft.error);
         if ((draft.state === 'saved' || draft.state === 'pending') && draft.info) {
@@ -163,15 +181,18 @@ export class FileMenu {
     this.update();
   }
 
-  saved(kind: 'saved' | 'downloaded', name?: string) {
-    this.lastSave = kind;
-    this.feedback(kind === 'saved' ? (name ? t('已保存到 {0}', name) : t('已保存')) : t('下载已开始'));
+  saved(name?: string) {
+    this.lastSave = true;
+    this.feedback(this.session?.dirty ? t('已保存上一版，仍有新更改。') : name ? t('已保存到 {0}', name) : t('已保存'));
     if (name) {
       this.filename = name;
       if (this.draft) this.draft.name = name;
       get('filename').textContent = get('filename').title = name;
     }
     if (!this.session?.dirty) this.dismiss();
+    else if (this.draft?.upToDate && this.draft.info) {
+      try { sessionStorage.setItem(recent, this.draft.info.id); } catch { /* Optional recovery hint. */ }
+    }
   }
 
   feedback(message: string) {
@@ -202,7 +223,7 @@ export class FileMenu {
     button('save-elsewhere').disabled = locked || !this.session || this.busy;
     const saved = this.lastSave && !this.session?.dirty;
     status.textContent = locked || !this.session ? t('只读浏览') : this.busy ? t('正在保存…')
-      : saved ? (this.lastSave === 'saved' ? t('已保存') : t('下载已开始'))
+      : saved ? t('已保存')
       : state === 'saved' && this.session.dirty ? t('草稿已存 · 文件未保存')
       : state === 'failed' || state === 'saving' ? summary
       : this.session.dirty ? t('有未保存的更改') : t('可编辑');
@@ -292,6 +313,7 @@ export class FileMenu {
           try {
             if (!await deleteDraft(info)) this.message(t('草稿已变更，请核对后再删除。'));
             else {
+              this.channel?.postMessage({ id: info.id, revision: info.revision });
               if (this.draft?.info?.id === info.id) this.draft.forget();
               try { if (sessionStorage.getItem(recent) === info.id) this.dismiss(); } catch { /* Optional hint. */ }
             }

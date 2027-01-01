@@ -19,7 +19,7 @@ export interface SlideEditor {
   open(input: SlideInput | Promise<SlideInput>, filename?: string): Promise<void>;
   readonly format: 'ppt' | 'pptx' | undefined;
   exportFile(): Promise<File>;
-  /** Returns false if the file picker was cancelled. */
+  /** Returns false on picker cancellation. Download fallback returns true but leaves dirty unchanged. */
   save(): Promise<boolean>;
   readonly dirty: boolean;
   setReadOnly(value: boolean): void;
